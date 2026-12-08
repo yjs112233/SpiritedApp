@@ -16,6 +16,7 @@ import '../../core/store.dart';
 import '../../theme.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/common.dart';
+import '../../widgets/tab_kit.dart';
 import '../../widgets/timer_plans.dart';
 
 class SyncListPage extends StatefulWidget {
@@ -432,34 +433,45 @@ class _SyncListPageState extends State<SyncListPage>
     var page = 1;
     var pages = 1;
     final items = <Map<String, dynamic>>[];
-    var logLoading = true;
 
     Future<void> loadPage(int p) async {
-      try {
-        final res = await TransferApi.getSyncLog(task['id'], p);
-        final map = res is Map ? res : {};
-        final logs = (map['logs'] as List?) ?? [];
-        final total = ((map['total'] ?? 0) as num).toInt();
-        page = p;
-        pages = total == 0 ? 1 : (total / 10).ceil();
-        items
-          ..clear()
-          ..addAll(logs.map((l) => l is Map ? Map<String, dynamic>.from(l) : {}));
-      } catch (_) {}
+      final res = await TransferApi.getSyncLog(task['id'], p);
+      final map = res is Map ? res : {};
+      final logs = (map['logs'] as List?) ?? [];
+      final total = ((map['total'] ?? 0) as num).toInt();
+      page = p;
+      pages = total == 0 ? 1 : (total / 10).ceil();
+      items
+        ..clear()
+        ..addAll(logs.map((l) => l is Map ? Map<String, dynamic>.from(l) : {}));
     }
 
+    // 首页数据在弹窗外加载：避免在 StatefulBuilder.build 中触发 setState（会报错）
+    LoadingManager.show('加载中...');
+    try {
+      await loadPage(1);
+    } catch (e) {
+      LoadingManager.hide();
+      Toast.show(e is ApiException ? e.message : '加载失败');
+      return;
+    }
+    LoadingManager.hide();
+    if (!mounted) return;
+
+    var logLoading = false;
     await showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialog) {
           Future<void> refresh(int p) async {
             setDialog(() => logLoading = true);
-            await loadPage(p);
+            try {
+              await loadPage(p);
+            } catch (e) {
+              Toast.show(e is ApiException ? e.message : '加载失败');
+            }
+            if (!ctx.mounted) return;
             setDialog(() => logLoading = false);
-          }
-
-          if (logLoading && items.isEmpty) {
-            refresh(1);
           }
 
           return AlertDialog(
@@ -629,46 +641,166 @@ class _SyncListPageState extends State<SyncListPage>
 
   @override
   Widget build(BuildContext context) {
+    final showEmpty = !_loading && (_isEmpty || _list.isEmpty);
+
     return Scaffold(
       backgroundColor: AppColors.pageBg,
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            PageHeader(
-              title: '同步',
-              onRefresh: () => _loadSyncList(force: true),
+      body: Stack(
+        children: [
+          tabBackdrop(),
+          SafeArea(
+            bottom: false,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TabHeader(
+                  eyebrow: _eyebrow(),
+                  title: '同步',
+                  actions: [
+                    TabRoundButton(
+                      tooltip: '刷新',
+                      icon: Icons.refresh_rounded,
+                      onTap: () => _loadSyncList(force: true),
+                    ),
+                    TabRoundButton(
+                      tooltip: '新建同步任务',
+                      icon: Icons.add_rounded,
+                      filled: true,
+                      onTap: _goCreate,
+                    ),
+                  ],
+                ),
+                Expanded(
+                  child: _loading
+                      ? const SkeletonList(count: 3)
+                      : showEmpty
+                          ? EmptyView(
+                              text: '暂无同步任务',
+                              actionText: '新建同步任务',
+                              onAction: _goCreate,
+                            )
+                          : RefreshIndicator(
+                              color: AppColors.primary,
+                              backgroundColor: Colors.white,
+                              onRefresh: () => _loadSyncList(force: true),
+                              child: ListView.builder(
+                                physics: const AlwaysScrollableScrollPhysics(
+                                  parent: BouncingScrollPhysics(),
+                                ),
+                                padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
+                                itemCount: _list.length + 1,
+                                itemBuilder: (_, i) {
+                                  if (i == 0) return _buildSummaryCard();
+                                  return Padding(
+                                    padding: const EdgeInsets.only(bottom: 12),
+                                    child: _buildTaskCard(_list[i - 1]),
+                                  );
+                                },
+                              ),
+                            ),
+                ),
+              ],
             ),
-            Expanded(
-              child: _loading
-                  ? const SizedBox.shrink()
-                  : _isEmpty || _list.isEmpty
-                      ? EmptyView(
-                          text: '暂无同步任务',
-                          actionText: '新建同步任务',
-                          onAction: _goCreate,
-                        )
-                      : RefreshIndicator(
-                          color: AppColors.primary,
-                          onRefresh: () => _loadSyncList(force: true),
-                          child: ListView.separated(
-                            physics: const AlwaysScrollableScrollPhysics(),
-                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 88),
-                            itemCount: _list.length,
-                            separatorBuilder: (_, __) => const SizedBox(height: 12),
-                            itemBuilder: (_, i) => _buildTaskCard(_list[i]),
-                          ),
-                        ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  int _countWhere(bool Function(Map<String, dynamic> t) test) =>
+      _list.where(test).length;
+
+  String _eyebrow() {
+    if (_loading || _list.isEmpty) return '自动化文件同步';
+    final running = _countWhere((t) => t['isRunning'] == true);
+    return running > 0 ? '$running 个任务正在同步' : '共 ${_list.length} 个同步任务';
+  }
+
+  /// 概览卡：同步中数量 + 同步中任务平均进度 + 待执行 / 已完成计数
+  Widget _buildSummaryCard() {
+    final running = _countWhere((t) => t['isRunning'] == true);
+    final ready = _countWhere((t) => t['status']?.toString() == 'relax');
+    final done = _countWhere((t) => t['status']?.toString() == 'complate');
+
+    final avgPercent = running == 0
+        ? 0.0
+        : _list
+                .where((t) => t['isRunning'] == true)
+                .map((t) => (t['percent'] as num?)?.toDouble() ?? 0.0)
+                .fold<double>(0.0, (a, b) => a + b) /
+            running;
+
+    return TabSummaryCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                '同步概览',
+                style: TextStyle(fontSize: 13, color: Colors.white.withValues(alpha: 0.85)),
+              ),
+              const Spacer(),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.sync_rounded, size: 13, color: Colors.white),
+                    const SizedBox(width: 4),
+                    Text(
+                      '共 ${_list.length} 个任务',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                '$running',
+                style: AppText.num(36, color: Colors.white, weight: FontWeight.w800, height: 1.1),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '项同步中',
+                style: TextStyle(fontSize: 14, color: Colors.white.withValues(alpha: 0.85)),
+              ),
+            ],
+          ),
+          if (running > 0) ...[
+            const SizedBox(height: 16),
+            TabProgressBar(
+              value: avgPercent / 100,
+              height: 8,
+              colors: const [Colors.white, Colors.white],
+              track: Colors.white.withValues(alpha: 0.22),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '平均进度 ${avgPercent.toStringAsFixed(1)}%',
+              style: TextStyle(fontSize: 12, color: Colors.white.withValues(alpha: 0.85)),
             ),
           ],
-        ),
-      ),
-      floatingActionButton: FloatingActionButton(
-        // IndexedStack 下各 Tab 页常驻，须给每个 FAB 唯一 heroTag，避免同路由内默认 tag 冲突
-        heroTag: 'sync_fab',
-        backgroundColor: AppColors.primary,
-        onPressed: _goCreate,
-        child: const Icon(Icons.add, color: Colors.white),
+          const SizedBox(height: 14),
+          Text(
+            '待执行 $ready    已完成 $done',
+            style: TextStyle(fontSize: 12, color: Colors.white.withValues(alpha: 0.85)),
+          ),
+        ],
       ),
     );
   }
@@ -679,7 +811,7 @@ class _SyncListPageState extends State<SyncListPage>
     final statusColor = Color(task['statusColor'] is int ? task['statusColor'] : 0xFFCCCCCC);
     final percent = (task['percent'] as num?)?.toDouble() ?? 0;
 
-    return AppCard(
+    return TabCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -691,7 +823,7 @@ class _SyncListPageState extends State<SyncListPage>
                   task['name']?.toString() ?? '同步任务',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppColors.textMain),
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: kTabInk),
                 ),
               ),
               Container(
@@ -743,19 +875,8 @@ class _SyncListPageState extends State<SyncListPage>
             ),
           // 进度条（execute）
           if (status == 'execute') ...[
-            const SizedBox(height: 6),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: SizedBox(
-                height: 5,
-                child: LinearProgressIndicator(
-                  value: percent / 100,
-                  minHeight: 5,
-                  backgroundColor: AppColors.primaryLight,
-                  valueColor: const AlwaysStoppedAnimation(AppColors.primary),
-                ),
-              ),
-            ),
+            const SizedBox(height: 8),
+            TabProgressBar(value: percent / 100),
           ],
           // execute 文件明细
           if (status == 'execute' && (task['streamItems'] as List).isNotEmpty) ...[
@@ -868,23 +989,6 @@ class _SyncListPageState extends State<SyncListPage>
   }
 
   Widget _actionChip(String label, IconData icon, Color color, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(
-          border: Border.all(color: color.withValues(alpha:0.5)),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 13, color: color),
-            const SizedBox(width: 3),
-            Text(label, style: TextStyle(fontSize: 12, color: color)),
-          ],
-        ),
-      ),
-    );
+    return TabActionButton(label: label, icon: icon, color: color, onTap: onTap);
   }
 }

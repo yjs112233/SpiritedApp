@@ -13,7 +13,7 @@ import '../../core/http_client.dart';
 import '../../core/store.dart';
 import '../../theme.dart';
 import '../../utils/formatters.dart';
-import '../../widgets/common.dart';
+import '../../widgets/tab_kit.dart';
 
 class MinePage extends StatefulWidget {
   const MinePage({super.key});
@@ -142,6 +142,12 @@ class _MinePageState extends State<MinePage> with WidgetsBindingObserver {
 
   /// 意见反馈（免费用户）/ 提交工单（VIP，接口与 Web HelpDialog 一致）
   Future<void> _handleFeedback() async {
+    // 反馈/工单接口需要登录态，游客先引导登录，避免请求被 401 清空本地状态
+    if (!_isLoggedIn) {
+      Toast.show('请先登录');
+      await _goLogin();
+      return;
+    }
     final controller = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
@@ -193,106 +199,92 @@ class _MinePageState extends State<MinePage> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.pageBg,
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // 顶部页头，与「云存储 / 传输 / 同步」保持一致的大标题风格；
-            // 右侧仅保留功能性「账户设置」入口，未登录态为「登录」
-            PageHeader(
-              title: '我的',
-              actions: _isLoggedIn
-                  ? [
-                      RoundIconButton(
-                        icon: Icons.settings_outlined,
-                        tooltip: '账户设置',
-                        filled: true,
-                        onTap: _goAccount,
-                      ),
-                    ]
-                  : [
-                      RoundIconButton(
-                        icon: Icons.login_rounded,
-                        tooltip: '登录',
-                        filled: true,
-                        onTap: _goLogin,
+      body: Stack(
+        children: [
+          tabBackdrop(),
+          SafeArea(
+            bottom: false,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // 页头与「云存储 / 传输 / 同步」同一套风格；
+                // 右侧仅保留功能性入口：已登录为「账户设置」，未登录为「登录」
+                TabHeader(
+                  eyebrow: _isLoggedIn ? '欢迎回来' : '登录后解锁全部功能',
+                  title: '我的',
+                  actions: _isLoggedIn
+                      ? [
+                          TabRoundButton(
+                            icon: Icons.settings_outlined,
+                            tooltip: '账户设置',
+                            onTap: _goAccount,
+                          ),
+                        ]
+                      : [
+                          TabRoundButton(
+                            icon: Icons.login_rounded,
+                            tooltip: '登录',
+                            filled: true,
+                            onTap: _goLogin,
+                          ),
+                        ],
+                ),
+                Expanded(
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(
+                      parent: BouncingScrollPhysics(),
+                    ),
+                    padding: const EdgeInsets.fromLTRB(0, 6, 0, 28),
+                    children: [
+                      _buildUserCard(),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const TabSectionTitle(title: '服务'),
+                            _buildMenuSection([
+                              _MenuItem(Icons.card_giftcard, AppColors.primary, '套餐订阅', _goGifts),
+                              if (_isLoggedIn)
+                                _MenuItem(Icons.receipt_long, AppColors.success, '我的订单', _goOrders),
+                              _MenuItem(Icons.feedback, AppColors.warning,
+                                  _isVip ? '提交工单' : '意见反馈', _handleFeedback),
+                            ]),
+                            if (_isLoggedIn) ...[
+                              const TabSectionTitle(title: '账户'),
+                              _buildMenuSection([
+                                _MenuItem(Icons.manage_accounts, const Color(0xFF7C4DFF),
+                                    '账户设置', _goAccount),
+                              ]),
+                            ],
+                            const SizedBox(height: 24),
+                            const Center(
+                              child: Text('QianClouds v1.0.0',
+                                  style: TextStyle(fontSize: 12, color: AppColors.textWeak)),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
-            ),
-            _buildUserCard(),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-                children: [
-                  _buildMenuSection([
-                    _MenuItem(Icons.card_giftcard, AppColors.primary, '套餐订阅', _goGifts),
-                    if (_isLoggedIn)
-                      _MenuItem(Icons.receipt_long, AppColors.success, '我的订单', _goOrders),
-                    _MenuItem(Icons.feedback, AppColors.warning,
-                        _isVip ? '提交工单' : '意见反馈', _handleFeedback),
-                  ]),
-                  if (_isLoggedIn) ...[
-                    const SizedBox(height: 12),
-                    _buildMenuSection([
-                      _MenuItem(Icons.manage_accounts, const Color(0xFF7C4DFF),
-                          '账户设置', _goAccount),
-                    ]),
-                  ],
-                  const SizedBox(height: 24),
-                  const Center(
-                    child: Text('QianClouds v1.0.0',
-                        style: TextStyle(fontSize: 12, color: AppColors.textWeak)),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 
-  /// 顶部用户 hero（品牌渐变 + 光斑/高光，方形平铺无圆角）：
-  /// 高度刻意做到约 165~170px，与「云存储」页顶部的「已用空间」概览卡齐平，
-  /// 两页视觉节奏一致；内部含头像 / 名称 + VIP 徽标 / 账号 / 流量配额区。
+  /// 用户概览卡：与「云存储」概览卡同源（圆角渐变 + 光斑 + 投影），内嵌于页面左右边距内；
+  /// 内部含头像 / 名称 + VIP 徽标 / 账号 / 流量配额区。
   Widget _buildUserCard() {
-    return Container(
-      clipBehavior: Clip.hardEdge,
-      decoration: const BoxDecoration(
-        // 品牌渐变与「云存储」概览卡同源（_brandGradient）；整块方形背景，无圆角/投影
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF6C96FF), Color(0xFF3F63F0)],
-        ),
-      ),
-      child: Stack(
-        children: [
-          // 右上柔光斑
-          Positioned(right: -46, top: -64, child: _glow(180, 0.10)),
-          // 左下柔光斑
-          Positioned(right: 48, bottom: -96, child: _glow(160, 0.06)),
-          // 斜向高光
-          Positioned.fill(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [Colors.white.withValues(alpha: 0.10), Colors.transparent],
-                  stops: const [0.0, 0.6],
-                ),
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 22),
-            child: _isLoggedIn && _userInfo != null
-                ? _buildUserCardBody()
-                : _buildGuestCardBody(),
-          ),
-        ],
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: TabSummaryCard(
+        child: _isLoggedIn && _userInfo != null
+            ? _buildUserCardBody()
+            : _buildGuestCardBody(),
       ),
     );
   }
@@ -511,31 +503,13 @@ class _MinePageState extends State<MinePage> with WidgetsBindingObserver {
     );
   }
 
-  /// 背景柔光斑
-  Widget _glow(double size, double alpha) {
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: Colors.white.withValues(alpha: alpha),
-      ),
-    );
-  }
-
   Widget _buildMenuSection(List<_MenuItem> items) {
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        // 与顶部 hero 呼应：统一的柔和投影，卡片层次一致
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF1F3A8A).withValues(alpha: 0.05),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
-          ),
-        ],
+        borderRadius: BorderRadius.circular(kTabCardRadius),
+        // 与「云存储」卡片同源的柔和投影
+        boxShadow: kTabSoftShadow,
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(

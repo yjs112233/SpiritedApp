@@ -17,6 +17,7 @@ import '../../core/store.dart';
 import '../../theme.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/common.dart';
+import '../../widgets/tab_kit.dart';
 
 class TransferListPage extends StatefulWidget {
   const TransferListPage({super.key});
@@ -314,6 +315,8 @@ class _TransferListPageState extends State<TransferListPage>
 
   /// 应用进度到任务（严格对应 Web caclulaterItem）
   void _applyProgress(dynamic taskId, Map<String, dynamic> progress) {
+    // 进度请求是异步返回的，页面可能已被销毁或切走（IndexedStack 不销毁，但 dispose 后必须跳过）
+    if (!mounted) return;
     final idx = _list.indexWhere((t) => t['id'] == taskId);
     if (idx == -1) return;
     final item = _list[idx];
@@ -610,46 +613,186 @@ class _TransferListPageState extends State<TransferListPage>
 
   @override
   Widget build(BuildContext context) {
+    final showEmpty = !_loading && (_isEmpty || _list.isEmpty);
+
     return Scaffold(
       backgroundColor: AppColors.pageBg,
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            PageHeader(
-              title: '传输',
-              onRefresh: () => _loadList(force: true),
+      body: Stack(
+        children: [
+          tabBackdrop(),
+          SafeArea(
+            bottom: false,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TabHeader(
+                  eyebrow: _eyebrow(),
+                  title: '传输',
+                  actions: [
+                    TabRoundButton(
+                      tooltip: '刷新',
+                      icon: Icons.refresh_rounded,
+                      onTap: () => _loadList(force: true),
+                    ),
+                    TabRoundButton(
+                      tooltip: '新建传输任务',
+                      icon: Icons.add_rounded,
+                      filled: true,
+                      onTap: _goCreate,
+                    ),
+                  ],
+                ),
+                Expanded(
+                  child: _loading
+                      ? const SkeletonList(count: 3)
+                      : showEmpty
+                          ? EmptyView(
+                              text: '暂无传输任务',
+                              actionText: '新建传输任务',
+                              onAction: _goCreate,
+                            )
+                          : RefreshIndicator(
+                              color: AppColors.primary,
+                              backgroundColor: Colors.white,
+                              onRefresh: () => _loadList(force: true),
+                              child: ListView.builder(
+                                physics: const AlwaysScrollableScrollPhysics(
+                                  parent: BouncingScrollPhysics(),
+                                ),
+                                padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
+                                itemCount: _list.length + 1,
+                                itemBuilder: (_, i) {
+                                  if (i == 0) return _buildSummaryCard();
+                                  return Padding(
+                                    padding: const EdgeInsets.only(bottom: 12),
+                                    child: _buildTaskCard(_list[i - 1]),
+                                  );
+                                },
+                              ),
+                            ),
+                ),
+              ],
             ),
-            Expanded(
-              child: _loading
-                  ? const SizedBox.shrink()
-                  : _isEmpty || _list.isEmpty
-                      ? EmptyView(
-                          text: '暂无传输任务',
-                          actionText: '新建传输任务',
-                          onAction: _goCreate,
-                        )
-                      : RefreshIndicator(
-                          color: AppColors.primary,
-                          onRefresh: () => _loadList(force: true),
-                          child: ListView.separated(
-                            physics: const AlwaysScrollableScrollPhysics(),
-                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 88),
-                            itemCount: _list.length,
-                            separatorBuilder: (_, __) => const SizedBox(height: 12),
-                            itemBuilder: (_, i) => _buildTaskCard(_list[i]),
-                          ),
-                        ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  int _countWhere(bool Function(Map<String, dynamic> t) test) =>
+      _list.where(test).length;
+
+  String _eyebrow() {
+    if (_loading || _list.isEmpty) return '实时传输进度';
+    final running = _countWhere((t) => t['isRunning'] == true);
+    return running > 0 ? '$running 个任务正在传输' : '共 ${_list.length} 个任务';
+  }
+
+  /// 概览卡：运行中数量 + 运行中任务平均进度 + 各状态计数
+  Widget _buildSummaryCard() {
+    final running = _countWhere((t) => t['isRunning'] == true);
+    final waiting = _countWhere((t) => t['isWaiting'] == true);
+    final paused = _countWhere((t) => t['isPause'] == true);
+    final done = _countWhere((t) => t['isDone'] == true);
+    final failed = _countWhere((t) => TaskUtils.isFail(t['status']?.toString()));
+
+    final avgPercent = running == 0
+        ? 0.0
+        : _list
+                .where((t) => t['isRunning'] == true)
+                .map((t) => _num(t['percent']))
+                .fold<double>(0.0, (a, b) => a + b) /
+            running;
+
+    final stats = <(String, int, Color?)>[
+      ('等待', waiting, null),
+      ('暂停', paused, null),
+      ('已完成', done, null),
+      if (failed > 0) ('失败', failed, const Color(0xFFFFE08A)),
+    ];
+
+    return TabSummaryCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                '传输概览',
+                style: TextStyle(fontSize: 13, color: Colors.white.withValues(alpha: 0.85)),
+              ),
+              const Spacer(),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.swap_horiz_rounded, size: 13, color: Colors.white),
+                    const SizedBox(width: 4),
+                    Text(
+                      '共 ${_list.length} 个任务',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                '$running',
+                style: AppText.num(36, color: Colors.white, weight: FontWeight.w800, height: 1.1),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '项运行中',
+                style: TextStyle(fontSize: 14, color: Colors.white.withValues(alpha: 0.85)),
+              ),
+            ],
+          ),
+          if (running > 0) ...[
+            const SizedBox(height: 16),
+            TabProgressBar(
+              value: avgPercent / 100,
+              height: 8,
+              colors: const [Colors.white, Colors.white],
+              track: Colors.white.withValues(alpha: 0.22),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '平均进度 ${avgPercent.toStringAsFixed(1)}%',
+              style: TextStyle(fontSize: 12, color: Colors.white.withValues(alpha: 0.85)),
             ),
           ],
-        ),
-      ),
-      floatingActionButton: FloatingActionButton(
-        // IndexedStack 下各 Tab 页常驻，须给每个 FAB 唯一 heroTag，避免同路由内默认 tag 冲突
-        heroTag: 'transfer_fab',
-        backgroundColor: AppColors.primary,
-        onPressed: _goCreate,
-        child: const Icon(Icons.add, color: Colors.white),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 16,
+            runSpacing: 6,
+            children: [
+              for (final s in stats)
+                Text(
+                  '${s.$1} ${s.$2}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: s.$3 != null ? FontWeight.w600 : FontWeight.w500,
+                    color: s.$3 ?? Colors.white.withValues(alpha: 0.85),
+                  ),
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -659,7 +802,7 @@ class _TransferListPageState extends State<TransferListPage>
     final percent = _num(task['percent']);
     final statusColor = Color(task['statusColor'] is int ? task['statusColor'] : 0xFFCCCCCC);
 
-    return AppCard(
+    return TabCard(
       // 仅 done_ 开头的结束任务可查看详情；运行/等待/暂停点卡片不进详情
       onTap: task['isDone'] == true ? () => _goDetail(task) : null,
       child: Column(
@@ -673,7 +816,7 @@ class _TransferListPageState extends State<TransferListPage>
                   task['name']?.toString() ?? '传输任务',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppColors.textMain),
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: kTabInk),
                 ),
               ),
               Container(
@@ -695,18 +838,22 @@ class _TransferListPageState extends State<TransferListPage>
           const SizedBox(height: 12),
           // 进度区（running/waiting）
           if (isRunning || task['isWaiting'] == true) ...[
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: SizedBox(
-                height: 6,
-                child: LinearProgressIndicator(
-                  value: isRunning ? percent / 100 : null,
-                  minHeight: 6,
-                  backgroundColor: AppColors.primaryLight,
-                  valueColor: const AlwaysStoppedAnimation(AppColors.primary),
+            // 运行中：确定进度条；等待中：不确定（循环）进度条
+            if (isRunning)
+              TabProgressBar(value: percent / 100)
+            else
+              ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: const SizedBox(
+                  height: 6,
+                  child: LinearProgressIndicator(
+                    value: null,
+                    minHeight: 6,
+                    backgroundColor: AppColors.primaryLight,
+                    valueColor: AlwaysStoppedAnimation(AppColors.primary),
+                  ),
                 ),
               ),
-            ),
             const SizedBox(height: 8),
             Row(
               children: [
@@ -884,24 +1031,7 @@ class _TransferListPageState extends State<TransferListPage>
   }
 
   Widget _actionChip(String label, IconData icon, Color color, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(
-          border: Border.all(color: color.withValues(alpha:0.5)),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 13, color: color),
-            const SizedBox(width: 3),
-            Text(label, style: TextStyle(fontSize: 12, color: color)),
-          ],
-        ),
-      ),
-    );
+    return TabActionButton(label: label, icon: icon, color: color, onTap: onTap);
   }
 
   static double _num(dynamic v) {
