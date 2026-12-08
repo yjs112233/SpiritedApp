@@ -40,6 +40,7 @@ class _SyncListPageState extends State<SyncListPage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     UiEvents.taskListVersion.addListener(_onTasksChanged);
+    UiEvents.authVersion.addListener(_onAuthChanged);
     _loadSyncList();
   }
 
@@ -47,12 +48,18 @@ class _SyncListPageState extends State<SyncListPage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     UiEvents.taskListVersion.removeListener(_onTasksChanged);
+    UiEvents.authVersion.removeListener(_onAuthChanged);
     _pageHidden = true;
     _pollGeneration++;
     super.dispose();
   }
 
   void _onTasksChanged() {
+    _loadSyncList(force: true);
+  }
+
+  /// 登录态变化（登录成功/退出登录）：强制重拉，登录后各 Tab 并行预载
+  void _onAuthChanged() {
     _loadSyncList(force: true);
   }
 
@@ -477,29 +484,35 @@ class _SyncListPageState extends State<SyncListPage>
                               Divider(height: 1, color: AppColors.border.withValues(alpha:0.5)),
                           itemBuilder: (_, i) {
                             final log = items[i];
+                            // 对齐 Web SyncList 同步日志表：新增(绿)/删除(红)/更新(橙) 计数
+                            final addCount = ((log['addCount'] ?? 0) as num).toInt();
+                            final deleteCount = ((log['deleteCount'] ?? 0) as num).toInt();
+                            final updateCount = ((log['updateCount'] ?? 0) as num).toInt();
                             return Padding(
                               padding: const EdgeInsets.symmetric(vertical: 8),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    log['name']?.toString() ?? '',
-                                    style: const TextStyle(
-                                        fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.textMain),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
                                     '${log['startTime'] ?? ''} ~ ${log['endTime'] ?? ''}',
                                     style: const TextStyle(fontSize: 11, color: AppColors.textWeak),
                                   ),
-                                  if ((log['statusDesc'] ?? '').toString().isNotEmpty)
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 2),
-                                      child: Text(
-                                        log['statusDesc'].toString(),
-                                        style: const TextStyle(fontSize: 11, color: AppColors.primary),
-                                      ),
-                                    ),
+                                  const SizedBox(height: 4),
+                                  Row(
+                                    children: [
+                                      Text('新增 +$addCount',
+                                          style: const TextStyle(
+                                              fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.success)),
+                                      const SizedBox(width: 14),
+                                      Text('删除 -$deleteCount',
+                                          style: const TextStyle(
+                                              fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.danger)),
+                                      const SizedBox(width: 14),
+                                      Text('更新 $updateCount',
+                                          style: const TextStyle(
+                                              fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.warning)),
+                                    ],
+                                  ),
                                 ],
                               ),
                             );
@@ -628,7 +641,7 @@ class _SyncListPageState extends State<SyncListPage>
             ),
             Expanded(
               child: _loading
-                  ? const Center(child: CircularProgressIndicator(color: AppColors.primary))
+                  ? const SizedBox.shrink()
                   : _isEmpty || _list.isEmpty
                       ? EmptyView(
                           text: '暂无同步任务',
@@ -651,6 +664,8 @@ class _SyncListPageState extends State<SyncListPage>
         ),
       ),
       floatingActionButton: FloatingActionButton(
+        // IndexedStack 下各 Tab 页常驻，须给每个 FAB 唯一 heroTag，避免同路由内默认 tag 冲突
+        heroTag: 'sync_fab',
         backgroundColor: AppColors.primary,
         onPressed: _goCreate,
         child: const Icon(Icons.add, color: Colors.white),

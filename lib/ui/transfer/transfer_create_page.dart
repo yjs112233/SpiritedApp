@@ -43,6 +43,7 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
   String _destDriveId = '';
   String _destDriveName = '';
   String _destDriveDetails = '';
+  String _destDriveType = '';
   bool _destSelected = false;
   String _destRadioDriveId = '';
   String _destFolderId = 'myroot';
@@ -50,6 +51,9 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
   List<Map<String, dynamic>> _destItems = [];
   String _destSelectedFolderId = '';
   String _destSelectedFolderName = '';
+  // 百度目标路径契约（对应 Web baiduPath/baiduOldPath）：只能选指定文件夹及子项
+  String _destFolderPathDisplay = ''; // 当前所在目录全路径
+  String _destSelectedFolderPath = ''; // 已选文件夹全路径
 
   // ===== 创建 =====
   String _taskName = '';
@@ -276,12 +280,15 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
       _destDriveId = drive[0]['id'].toString();
       _destDriveName = drive[0]['name'].toString();
       _destDriveDetails = drive[0]['driveDetails'].toString();
+      _destDriveType = drive[0]['driveType']?.toString() ?? '';
       _destFolderId = 'myroot';
+      _destFolderPathDisplay = '';
       _destRouteList = [
         {'id': 'myroot', 'name': drive[0]['name']}
       ];
       _destSelectedFolderId = '';
       _destSelectedFolderName = '';
+      _destSelectedFolderPath = '';
     });
     _goToStep3();
   }
@@ -291,13 +298,16 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
       _destDriveId = drive['id'].toString();
       _destDriveName = drive['name'].toString();
       _destDriveDetails = drive['driveDetails'].toString();
+      _destDriveType = drive['driveType']?.toString() ?? '';
       _destSelected = true;
       _destFolderId = 'myroot';
+      _destFolderPathDisplay = '';
       _destRouteList = [
         {'id': 'myroot', 'name': drive['name']}
       ];
       _destSelectedFolderId = '';
       _destSelectedFolderName = '';
+      _destSelectedFolderPath = '';
       _destItems = [];
     });
     _loadDestItems();
@@ -321,16 +331,51 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
         _destItems = items;
         _loadingItems = false;
       });
+      // 百度作为目标：根目录自动跳进「我的应用数据」，/apps 层自动选中指定文件夹
+      if (_destDriveType == 'baidu') {
+        _baiduDestAutoNav(items);
+      }
     } catch (e) {
       setState(() => _loadingItems = false);
       Toast.show(e is ApiException ? e.message : '文件夹加载失败');
     }
   }
 
+  /// 百度目标允许的路径前缀（对应 Web baiduPath/baiduOldPath）
+  bool _isBaiduDestPath(String path) =>
+      path.startsWith('/apps/QianClouds') || path.startsWith('/apps/小迈千云');
+
+  /// 百度作为目标的自动导航（参考 Web CloudLoader.selectCloud/pushCloudItem）：
+  /// - 根目录列表 → 自动进入「我的应用数据」（根目录不可停留，含面包屑点回根目录的场景）
+  /// - /apps 层列表 → 自动选中 pathDisplay == /apps/QianClouds 的指定文件夹
+  void _baiduDestAutoNav(List<Map<String, dynamic>> items) {
+    if (items.isEmpty) return;
+    if (_destFolderId == 'myroot') {
+      final apps = items.where((it) => it['name'] == '我的应用数据').toList();
+      if (apps.isNotEmpty) {
+        _openDestFolder(apps[0]);
+      }
+      return;
+    }
+    final firstPath = items[0]['pathDisplay']?.toString() ?? '';
+    if (firstPath.startsWith('/apps/')) {
+      final target = items.where((it) => it['pathDisplay'] == '/apps/QianClouds').toList();
+      if (target.isNotEmpty) {
+        _selectDestFolder(target[0]);
+      }
+    }
+  }
+
   void _selectDestFolder(Map<String, dynamic> item) {
+    final path = item['pathDisplay']?.toString() ?? '';
+    if (_destDriveType == 'baidu' && !_isBaiduDestPath(path)) {
+      Toast.show('只能选择" /我的应用数据/QianClouds "文件夹及子项');
+      return;
+    }
     setState(() {
       _destSelectedFolderId = item['id'].toString();
       _destSelectedFolderName = item['name']?.toString() ?? '';
+      _destSelectedFolderPath = path;
       for (final it in _destItems) {
         it['_radioSelected'] = it['id'].toString() == _destSelectedFolderId;
       }
@@ -343,9 +388,15 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
     if (_destRouteList.any((r) => r['id'].toString() == id)) return;
     setState(() {
       _destFolderId = id;
-      _destRouteList.add({'id': item['id'], 'name': item['name']});
+      _destFolderPathDisplay = item['pathDisplay']?.toString() ?? '';
+      _destRouteList.add({
+        'id': item['id'],
+        'name': item['name'],
+        'pathDisplay': item['pathDisplay'],
+      });
       _destSelectedFolderId = '';
       _destSelectedFolderName = '';
+      _destSelectedFolderPath = '';
       _destItems = [];
     });
     _loadDestItems();
@@ -356,9 +407,11 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
     if (idx == -1) return;
     setState(() {
       _destFolderId = node['id'].toString();
+      _destFolderPathDisplay = node['pathDisplay']?.toString() ?? '';
       _destRouteList = _destRouteList.sublist(0, idx + 1);
       _destSelectedFolderId = '';
       _destSelectedFolderName = '';
+      _destSelectedFolderPath = '';
       _destItems = [];
     });
     _loadDestItems();
@@ -367,6 +420,16 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
   // ==================== Step3: 创建 ====================
 
   void _goToStep3() {
+    // 百度作为目标：根目录/非指定文件夹不可作为目标（对应 Web BuildTransfer 提交校验）
+    if (_destDriveType == 'baidu') {
+      final path = _destSelectedFolderId.isNotEmpty
+          ? _destSelectedFolderPath
+          : _destFolderPathDisplay;
+      if (!_isBaiduDestPath(path)) {
+        Toast.show('只能选择" /我的应用数据/QianClouds "文件夹及子项');
+        return;
+      }
+    }
     // 目标文件夹：优先单选的，否则当前目录
     setState(() {
       _destFolderId = _destSelectedFolderId.isNotEmpty
@@ -423,13 +486,17 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
             'nodeList': _routeList,
           }).toList();
 
+      // nodeList 仅上送 id/name（面包屑节点内部的 pathDisplay 仅为百度目标校验所用，不下发）
+      final destNodeList = _destRouteList
+          .map((r) => {'id': r['id'], 'name': r['name']})
+          .toList();
       Map<String, dynamic> destinationItem;
       if (_destSelectedFolderId.isNotEmpty) {
         destinationItem = {
           'id': _destSelectedFolderId,
           'name': _destSelectedFolderName,
           'driveId': _destDriveId,
-          'nodeList': _destRouteList,
+          'nodeList': destNodeList,
         };
       } else {
         final lastRoute = _destRouteList.isNotEmpty
@@ -439,7 +506,7 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
           'id': _destFolderId,
           'name': lastRoute != null ? lastRoute['name'] : '根目录',
           'driveId': _destDriveId,
-          'nodeList': _destRouteList,
+          'nodeList': destNodeList,
         };
       }
 
@@ -545,15 +612,43 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
     );
   }
 
+  /// 点击步骤指示器「选择源/选择目标」回退到对应云盘列表（重选整盘或换盘浏览）
+  void _backToDriveList(int step) {
+    if (step == 1) {
+      // 已在源云盘列表则无需回退
+      if (_step == 1 && !_sourceSelected) return;
+      setState(() {
+        _step = 1;
+        _sourceSelected = false;
+        _sourceRadioDriveId = '';
+        _selectedItems = [];
+        _items = [];
+      });
+    } else if (step == 2) {
+      if (_step < 2) return;
+      // 已在目标云盘列表则无需回退
+      if (_step == 2 && !_destSelected) return;
+      setState(() {
+        _step = 2;
+        _destSelected = false;
+        _destRadioDriveId = '';
+        _destSelectedFolderId = '';
+        _destSelectedFolderName = '';
+        _destSelectedFolderPath = '';
+        _destItems = [];
+      });
+    }
+  }
+
   Widget _buildStepIndicator() {
     return Container(
       color: Colors.white,
       padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
       child: Row(
         children: [
-          _stepDot(1, '选择源'),
+          _stepDot(1, '选择源', onTap: () => _backToDriveList(1)),
           _stepLine(1),
-          _stepDot(2, '选择目标'),
+          _stepDot(2, '选择目标', onTap: () => _backToDriveList(2)),
           _stepLine(2),
           _stepDot(3, '创建'),
         ],
@@ -561,25 +656,32 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
     );
   }
 
-  Widget _stepDot(int n, String label) {
+  Widget _stepDot(int n, String label, {VoidCallback? onTap}) {
     final active = _step >= n;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 20,
-          height: 20,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: active ? AppColors.primary : AppColors.border,
-          ),
-          alignment: Alignment.center,
-          child: Text('$n',
-              style: const TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.w600)),
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 20,
+              height: 20,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: active ? AppColors.primary : AppColors.border,
+              ),
+              alignment: Alignment.center,
+              child: Text('$n',
+                  style: const TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.w600)),
+            ),
+            const SizedBox(width: 4),
+            Text(label, style: TextStyle(fontSize: 11, color: active ? AppColors.textMain : AppColors.textWeak)),
+          ],
         ),
-        const SizedBox(width: 4),
-        Text(label, style: TextStyle(fontSize: 11, color: active ? AppColors.textMain : AppColors.textWeak)),
-      ],
+      ),
     );
   }
 
@@ -613,14 +715,22 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
             itemBuilder: (_, i) {
               final drive = _drives[i];
               final checked = drive['id'].toString() == radioId;
+              // 百度作为目标：整盘不可选（根目录受限），点击即进入浏览并自动跳转指定文件夹
+              final baiduDest = isDest && drive['driveType'] == 'baidu';
               return AppCard(
-                onTap: () => isDest ? _selectDestEntireDrive(drive) : _selectSourceEntireDrive(drive),
+                onTap: () => baiduDest
+                    ? _selectDestDrive(drive)
+                    : (isDest ? _selectDestEntireDrive(drive) : _selectSourceEntireDrive(drive)),
                 child: Row(
                   children: [
                     Icon(
-                      checked ? Icons.check_circle : Icons.radio_button_unchecked,
+                      baiduDest
+                          ? Icons.folder_open
+                          : (checked ? Icons.check_circle : Icons.radio_button_unchecked),
                       size: 20,
-                      color: checked ? AppColors.primary : AppColors.border,
+                      color: baiduDest
+                          ? AppColors.textWeak
+                          : (checked ? AppColors.primary : AppColors.border),
                     ),
                     const SizedBox(width: 10),
                     DriveIcon(driveType: drive['driveType']?.toString(), size: 36),
@@ -684,7 +794,7 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
         ),
         Expanded(
           child: _loadingItems
-              ? const Center(child: CircularProgressIndicator(color: AppColors.primary))
+              ? const SizedBox.shrink()
               : _items.isEmpty
                   ? const EmptyView(text: '文件夹为空')
                   : ListView.separated(
@@ -758,7 +868,7 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
         ),
         Expanded(
           child: _loadingItems
-              ? const Center(child: CircularProgressIndicator(color: AppColors.primary))
+              ? const SizedBox.shrink()
               : _destItems.isEmpty
                   ? const EmptyView(text: '没有子文件夹')
                   : ListView.separated(

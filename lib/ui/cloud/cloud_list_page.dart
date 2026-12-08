@@ -59,6 +59,7 @@ class _CloudListPageState extends State<CloudListPage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     UiEvents.driveListVersion.addListener(_onDrivesChanged);
+    UiEvents.authVersion.addListener(_onAuthChanged);
     _loadDrives();
   }
 
@@ -66,12 +67,18 @@ class _CloudListPageState extends State<CloudListPage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     UiEvents.driveListVersion.removeListener(_onDrivesChanged);
+    UiEvents.authVersion.removeListener(_onAuthChanged);
     _spin.dispose();
     super.dispose();
   }
 
   /// 授权/删除后（含从浏览器完成 OAuth 回到前台）触发刷新
   void _onDrivesChanged() {
+    _loadDrives(true);
+  }
+
+  /// 登录态变化（登录成功/退出登录）：强制重拉，登录后各 Tab 并行预载
+  void _onAuthChanged() {
     _loadDrives(true);
   }
 
@@ -186,9 +193,13 @@ class _CloudListPageState extends State<CloudListPage>
         'svip': false,
       };
     }
-    final total = _toNum(account['totalSpace']);
-    final remain = _toNum(account['remainSpace']);
-    final num used = total - remain < 0 ? 0 : total - remain;
+    // 容量字段防御：total<0 视为未知（部分盘返回 -1 表示无限容量），
+    // remain 异常（<0 或 >total）按 0 处理；used 夹在 [0, total]，
+    // 避免异常数据把汇总卡算成 NaN/负数（与 Web MineHome 同口径：used = total - remain）
+    final total = _toNum(account['totalSpace']) < 0 ? 0 : _toNum(account['totalSpace']);
+    var remain = _toNum(account['remainSpace']);
+    if (remain < 0 || (total > 0 && remain > total)) remain = 0;
+    final num used = (total - remain).clamp(0, total).toDouble();
     final percent =
         total > 0 ? ((used / total) * 100).floor().clamp(0, 100).toInt() : 0;
     return {
@@ -461,13 +472,15 @@ class _CloudListPageState extends State<CloudListPage>
     );
   }
 
-  /// 总容量概览卡（汇总所有已取到容量的云盘）
+  /// 总容量概览卡（仅汇总已取到且容量有效的云盘：hasAccount 且 totalBytes>0）
   Widget _buildSummaryCard() {
     num used = 0, total = 0;
     var invalidCount = 0;
     for (final d in _drives) {
+      final dTotal = (d['totalBytes'] as num?) ?? 0;
+      if (d['hasAccount'] != true || dTotal <= 0) continue;
       used += (d['usedBytes'] as num?) ?? 0;
-      total += (d['totalBytes'] as num?) ?? 0;
+      total += dTotal;
       if (d['invalid'] == true) invalidCount++;
     }
     final hasTotal = total > 0;
@@ -709,8 +722,11 @@ class _CloudListPageState extends State<CloudListPage>
     }
 
     final String capacityText;
-    if (hasAccount) {
+    if (hasAccount && ((drive['totalBytes'] as num?) ?? 0) > 0) {
       capacityText = '${drive['usedText']} / ${drive['totalText']}';
+    } else if (hasAccount) {
+      // 有账户但容量未知（totalSpace 缺失/-1 无限）：只显示已知信息
+      capacityText = '容量信息未知';
     } else {
       capacityText = accountLoading ? '容量获取中…' : '暂无容量信息';
     }

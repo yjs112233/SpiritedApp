@@ -5,8 +5,23 @@
 class AppConfig {
   AppConfig._();
 
-  /// 生产环境网关
-  static const String baseUrl = 'https://ext.qianclouds.com/api';
+  /// 调试：本地网关 spirited-gateaway（电脑端口 88）。
+  /// 直连网关**不带 /api**——生产地址的 `/api` 由 nginx 反代剥掉，网关路由是 `/user/**`、`/drives/**` 等。
+  ///
+  /// 真机 USB 调试（当前）：网关 88 是特权端口（<1024），Android 端 adb 无法直接绑定 88，
+  /// 故映射到设备高端口 8080：电脑执行 `adb reverse tcp:8080 tcp:88`，
+  /// App 侧走 `http://127.0.0.1:8080`（用 127.0.0.1 而非 localhost，避开 Android 的 IPv6 ::1 解析）。
+  /// 注意：每次重插 USB / 重连设备后 adb reverse 会失效，需重新执行该命令。
+  ///
+  /// 其他环境：
+  /// - 桌面 / Chrome（flutter run -d windows/chrome）：`http://localhost:88`。
+  /// - Android 模拟器：`http://10.0.2.2:88`（10.0.2.2 = 宿主机）。
+  /// - 真机同 Wi-Fi（不走 USB）：改电脑局域网 IP，如 `http://192.168.31.114:88` 并放行防火墙 88 端口。
+  /// 需要本地同时启动：Nacos(8848) + Redis(6379) + 网关 + user-center（注册到 Nacos）。
+  static const String baseUrl = 'http://127.0.0.1:8080';
+
+  /// 生产环境网关（调试完切回这一行、注释上面那行）
+  // static const String baseUrl = 'https://ext.qianclouds.com/api';
 
   /// AES-128-CBC 密钥（与 Web HttpRequest.js / MP utils/crypto.js 一致）
   static const String aesKey = 's56!@3SD3%2~wdsa';

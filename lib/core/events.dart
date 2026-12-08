@@ -19,9 +19,15 @@ class UiEvents {
   /// 壳 Tab 切换（0云存储/1传输/2同步/3我的），创建任务成功后跳对应列表
   static final ValueNotifier<int> shellTab = ValueNotifier(0);
 
+  /// 登录态变化版本（登录成功/退出登录后 +1）：
+  /// IndexedStack 下保活的各 Tab 页监听后强制重拉，实现登录后并行预载
+  static final ValueNotifier<int> authVersion = ValueNotifier(0);
+
   static void bumpDrives() => driveListVersion.value++;
 
   static void bumpTasks() => taskListVersion.value++;
+
+  static void bumpAuth() => authVersion.value++;
 
   static void switchTab(int i) => shellTab.value = i;
 }

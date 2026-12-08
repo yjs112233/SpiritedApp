@@ -280,8 +280,7 @@ class _CloudFilesPageState extends State<CloudFilesPage> {
             Divider(height: 1, color: AppColors.border.withValues(alpha:0.6)),
             Expanded(
               child: _loading
-                  ? const Center(
-                      child: CircularProgressIndicator(color: AppColors.primary))
+                  ? const SizedBox.shrink()
                   : _isEmpty || _items.isEmpty
                       ? const EmptyView(text: '文件夹为空')
                       : RefreshIndicator(

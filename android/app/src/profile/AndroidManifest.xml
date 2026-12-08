@@ -4,4 +4,6 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- 仅 profile 构建放开明文 HTTP，用于联调本地网关；release 不设置，生产仍强制 HTTPS。 -->
+    <application android:usesCleartextTraffic="true"/>
 </manifest>

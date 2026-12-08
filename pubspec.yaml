@@ -21,8 +21,17 @@ dependencies:
   crypto: ^3.0.6
   # OAuth 授权页（对应 MP pages/oauth/webview）
   webview_flutter: ^4.10.0
+  # Android 端切 hybrid composition 渲染：默认纹理模式在部分设备
+  # release 包下 WebView 整块灰屏，混合渲染为最可靠回退路径
+  webview_flutter_android: ^4.14.1
   # 下载文件落盘目录
   path_provider: ^2.1.5
+  # PKCE 授权二维码保存到系统相册（Android 10+ MediaStore 免权限）
+  saver_gallery: ^3.0.0
+  # 支付宝 App 支付（封装支付宝原生 SDK，支持 Android/iOS；AGP 9 兼容）
+  tobias: ^6.0.0
+  # 头像选择（相册/相机），配合编辑资料页上传
+  image_picker: ^1.1.2
 
 dev_dependencies:
   flutter_test:

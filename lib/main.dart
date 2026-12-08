@@ -6,6 +6,7 @@ import 'core/http_client.dart';
 import 'core/store.dart';
 import 'ui/shell.dart';
 import 'ui/login/login_page.dart';
+import 'ui/login/register_page.dart';
 import 'ui/cloud/cloud_add_page.dart';
 import 'ui/cloud/cloud_files_page.dart';
 import 'ui/transfer/transfer_create_page.dart';
@@ -69,6 +70,7 @@ class SpiritedApp extends StatelessWidget {
         home: const ShellPage(),
         routes: {
           '/login': (_) => const LoginPage(),
+          '/register': (_) => const RegisterPage(),
           '/cloud/add': (_) => const CloudAddPage(),
           '/cloud/files': (_) => const CloudFilesPage(),
           '/transfer/create': (_) => const TransferCreatePage(),

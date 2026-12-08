@@ -758,7 +758,7 @@ class _SyncCreatePageState extends State<SyncCreatePage> {
         ),
         Expanded(
           child: _loadingItems
-              ? const Center(child: CircularProgressIndicator(color: AppColors.primary))
+              ? const SizedBox.shrink()
               : _items.isEmpty
                   ? const EmptyView(text: '没有子文件夹')
                   : ListView.separated(
@@ -797,7 +797,7 @@ class _SyncCreatePageState extends State<SyncCreatePage> {
         ),
         Expanded(
           child: _loadingItems
-              ? const Center(child: CircularProgressIndicator(color: AppColors.primary))
+              ? const SizedBox.shrink()
               : _destItems.isEmpty
                   ? const EmptyView(text: '没有子文件夹')
                   : ListView.separated(

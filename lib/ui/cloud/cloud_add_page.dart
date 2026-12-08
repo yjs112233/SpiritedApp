@@ -16,6 +16,7 @@ import '../../core/http_client.dart';
 import '../../core/store.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
+import 'package:saver_gallery/saver_gallery.dart';
 
 class CloudAddPage extends StatefulWidget {
   const CloudAddPage({super.key});
@@ -41,11 +42,11 @@ const List<_CloudAddEntry> _allDrives = [
   _CloudAddEntry('guangya', '光鸭云盘', 'pkce'),
   _CloudAddEntry('drive189', '天翼云盘', 'pkce'),
   _CloudAddEntry('uc', 'UC网盘', 'pkce'),
-  _CloudAddEntry('drive123', '123云盘', 'secret'),
+  // 123云盘已对齐 Web 端改为 OAuth2 跳转授权（原 appKey/appSecret 表单方式废弃）
+  _CloudAddEntry('drive123', '123云盘', 'oauth'),
   _CloudAddEntry('drive139', '移动云盘', 'cookie', vipOnly: true),
   _CloudAddEntry('onedrive', '微软云盘', 'oauth'),
   _CloudAddEntry('google', '谷歌云盘', 'oauth'),
-  _CloudAddEntry('wps', 'WPS云盘', 'oauth'),
   _CloudAddEntry('webdav', 'WebDAV', 'webdav'),
   _CloudAddEntry('ftp', 'FTP/SFTP', 'ftp'),
 ];
@@ -138,8 +139,9 @@ class _CloudAddPageState extends State<CloudAddPage> with WidgetsBindingObserver
     try {
       final result = await DriveApi.authNewDrive(drive.type);
       final url = result.data;
-      if (!result.ok || url is! String || url.isEmpty) {
-        // 业务拒绝（如 229 达到添加上限）时提示语在 data
+      // 业务拒绝（229 添加上限 / 230 授权风控）code 落 200~399 段、提示语在
+      // data：请求层 ok 判定拦不住，须显式 ==200 且 data 为 http 链接才进授权页
+      if (result.code != 200 || url is! String || !url.startsWith('http')) {
         Toast.show(url is String && url.isNotEmpty ? url : '获取授权链接失败');
         return;
       }
@@ -162,7 +164,8 @@ class _CloudAddPageState extends State<CloudAddPage> with WidgetsBindingObserver
     try {
       final result = await DriveApi.getPkceQrcode(drive.type);
       LoadingManager.hide();
-      if (!result.ok) {
+      // 同 _startOAuth：业务拒绝码（230 风控等）落在 200~399 段，须显式 ==200
+      if (result.code != 200) {
         final tip = result.data;
         Toast.show(tip is String && tip.isNotEmpty ? tip : '生成二维码失败');
         return;
@@ -243,6 +246,30 @@ class _CloudAddPageState extends State<CloudAddPage> with WidgetsBindingObserver
   void _closePkce() {
     _stopPkcePolling();
     setState(() => _showPkce = false);
+  }
+
+  /// 保存授权二维码到系统相册（Android 10+ 走 MediaStore 免权限）
+  Future<void> _saveQrcodeToGallery() async {
+    final bytes = _pkceQrBytes;
+    if (bytes == null || bytes.isEmpty) {
+      Toast.show('二维码未生成');
+      return;
+    }
+    final fileName =
+        'qianclouds_${_pkceDriveType}_${DateTime.now().millisecondsSinceEpoch}.png';
+    try {
+      final result = await SaverGallery.saveImage(
+        bytes,
+        fileName: fileName,
+        androidRelativePath: 'Pictures/QianClouds',
+        skipIfExists: false,
+      );
+      if (!mounted) return;
+      Toast.show(result.isSuccess ? '已保存到相册' : '保存失败：${result.errorMessage ?? '未知错误'}');
+    } catch (e) {
+      if (!mounted) return;
+      Toast.show(e is ApiException ? e.message : '保存失败');
+    }
   }
 
   /// 我已完成授权：静默查一次状态，已确认则立即回调落库，未确认直接返回
@@ -505,7 +532,14 @@ class _CloudAddPageState extends State<CloudAddPage> with WidgetsBindingObserver
                       ? const SizedBox(width: 200, height: 200, child: Center(child: CircularProgressIndicator()))
                       : Image.memory(_pkceQrBytes!, width: 200, height: 200),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 8),
+                // 保存二维码到相册：方便用另一台设备扫码完成授权
+                TextButton(
+                  onPressed: _saveQrcodeToGallery,
+                  child: const Text('保存二维码到相册',
+                      style: TextStyle(fontSize: 13, color: AppColors.primary)),
+                ),
+                const SizedBox(height: 4),
                 SizedBox(
                   height: 20,
                   child: Text(
@@ -516,7 +550,7 @@ class _CloudAddPageState extends State<CloudAddPage> with WidgetsBindingObserver
                 ),
                 const SizedBox(height: 12),
                 PrimaryButton(text: '我已完成授权', onTap: _finishPkce),
-                const SizedBox(height: 8),
+                const SizedBox(height: 4),
                 TextButton(
                   onPressed: _closePkce,
                   child: const Text('关闭', style: TextStyle(fontSize: 13, color: AppColors.textWeak)),

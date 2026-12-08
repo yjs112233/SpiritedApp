@@ -1151,6 +1151,12 @@ IconData _actionIcon(String action) {
   if (action.contains('暂停')) return Icons.pause_rounded;
   if (action.contains('下载')) return Icons.download_rounded;
   if (action.contains('复制')) return Icons.copy_rounded;
+  if (action.contains('拍照') || action.contains('相机')) {
+    return Icons.photo_camera_outlined;
+  }
+  if (action.contains('相册') || action.contains('照片') || action.contains('图片')) {
+    return Icons.photo_library_outlined;
+  }
   return Icons.chevron_right_rounded;
 }
 

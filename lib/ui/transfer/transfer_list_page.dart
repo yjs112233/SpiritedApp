@@ -40,6 +40,7 @@ class _TransferListPageState extends State<TransferListPage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     UiEvents.taskListVersion.addListener(_onTasksChanged);
+    UiEvents.authVersion.addListener(_onAuthChanged);
     _loadList();
   }
 
@@ -47,12 +48,18 @@ class _TransferListPageState extends State<TransferListPage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     UiEvents.taskListVersion.removeListener(_onTasksChanged);
+    UiEvents.authVersion.removeListener(_onAuthChanged);
     _pageHidden = true;
     _pollGeneration++;
     super.dispose();
   }
 
   void _onTasksChanged() {
+    _loadList(force: true);
+  }
+
+  /// 登录态变化（登录成功/退出登录）：强制重拉，登录后各 Tab 并行预载
+  void _onAuthChanged() {
     _loadList(force: true);
   }
 
@@ -206,6 +213,7 @@ class _TransferListPageState extends State<TransferListPage>
     if (TaskUtils.isLessSuccess(status)) return (label: '部分成功', color: _statusColors[5]);
     if (TaskUtils.isMostSuccess(status)) return (label: '大部分成功', color: _statusColors[6]);
     if (TaskUtils.isCanceled(status)) return (label: '取消', color: _statusColors[7]);
+    if (TaskUtils.isOverLimit(status)) return (label: '超出上限', color: _statusColors[5]);
     return (label: '未知', color: _statusColors[8]);
   }
 
@@ -513,24 +521,48 @@ class _TransferListPageState extends State<TransferListPage>
     }
   }
 
-  /// 续传：skip 冲突策略 → 断点续传；rename → 从头重传
+  /// 续传判定（对应 Web isTaskContinue）：已结束、非全成功、非超限截断，
+  /// 且冲突策略为 skip（断点续传）；其余结束任务走「再次执行」全量重扫
+  static bool _canContinue(Map<String, dynamic> task) {
+    final status = task['status']?.toString();
+    final action = task['action'];
+    final confict = action is Map ? action['confict'] : null;
+    return TaskUtils.isDone(status) &&
+        !TaskUtils.isSuccess(status) &&
+        !TaskUtils.isOverLimit(status) &&
+        confict == 'skip';
+  }
+
+  /// 续传（对应 Web restart(item, 2)：continueStart=true 跳过已完成项）
   Future<void> _continueTask(Map<String, dynamic> task) async {
     if ((task['sessionId'] ?? '') == '') {
       Toast.show('任务信息异常');
       return;
     }
-    final action = task['action'];
-    final confict = action is Map ? action['confict'] : null;
-    final continueStart = confict == null || confict == 'skip';
     LoadingManager.show('续传中...');
     try {
-      await TransferApi.executeTransfer(task['id'], task['sessionId'], continueStart);
+      await TransferApi.executeTransfer(task['id'], task['sessionId'], true);
       LoadingManager.hide();
       Toast.show('已开始续传');
       _flushTask(task['id']);
     } catch (e) {
       LoadingManager.hide();
       Toast.show(e is ApiException ? e.message : '续传失败');
+    }
+  }
+
+  /// 再次执行（对应 Web restart(item, 1)：continueStart=false 全量重扫）
+  Future<void> _restartTask(Map<String, dynamic> task) async {
+    if ((task['sessionId'] ?? '') == '') {
+      Toast.show('任务信息异常');
+      return;
+    }
+    try {
+      await TransferApi.executeTransfer(task['id'], task['sessionId'], false);
+      Toast.show('已开始执行');
+      _flushTask(task['id']);
+    } catch (e) {
+      Toast.show(e is ApiException ? e.message : '执行失败');
     }
   }
 
@@ -556,20 +588,17 @@ class _TransferListPageState extends State<TransferListPage>
     }
   }
 
-  /// 更多操作（done 任务）
+  /// 更多操作（对应 Web 更多菜单）：任务详情收敛到此，续传/再次执行已上卡片按钮
   Future<void> _moreActions(Map<String, dynamic> task) async {
-    final canContinue = task['isDone'] == true &&
-        !TaskUtils.isSuccess(task['status']?.toString());
-    final actions = canContinue ? ['续传', '任务详情', '删除任务'] : ['任务详情', '删除任务'];
-    final idx = await showActionSheet(context, actions: actions);
+    final idx = await showActionSheet(context, actions: const ['任务详情', '删除任务']);
     if (idx == null) return;
-    final action = canContinue ? ['cont', 'detail', 'del'][idx] : ['detail', 'del'][idx];
-    if (action == 'cont') {
-      _continueTask(task);
-    } else if (action == 'detail') {
-      _goDetail(task);
-    } else if (action == 'del') {
-      _deleteTask(task);
+    switch (idx) {
+      case 0:
+        _goDetail(task);
+        break;
+      case 1:
+        _deleteTask(task);
+        break;
     }
   }
 
@@ -593,7 +622,7 @@ class _TransferListPageState extends State<TransferListPage>
             ),
             Expanded(
               child: _loading
-                  ? const Center(child: CircularProgressIndicator(color: AppColors.primary))
+                  ? const SizedBox.shrink()
                   : _isEmpty || _list.isEmpty
                       ? EmptyView(
                           text: '暂无传输任务',
@@ -616,6 +645,8 @@ class _TransferListPageState extends State<TransferListPage>
         ),
       ),
       floatingActionButton: FloatingActionButton(
+        // IndexedStack 下各 Tab 页常驻，须给每个 FAB 唯一 heroTag，避免同路由内默认 tag 冲突
+        heroTag: 'transfer_fab',
         backgroundColor: AppColors.primary,
         onPressed: _goCreate,
         child: const Icon(Icons.add, color: Colors.white),
@@ -629,7 +660,8 @@ class _TransferListPageState extends State<TransferListPage>
     final statusColor = Color(task['statusColor'] is int ? task['statusColor'] : 0xFFCCCCCC);
 
     return AppCard(
-      onTap: () => _goDetail(task),
+      // 仅 done_ 开头的结束任务可查看详情；运行/等待/暂停点卡片不进详情
+      onTap: task['isDone'] == true ? () => _goDetail(task) : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -739,6 +771,8 @@ class _TransferListPageState extends State<TransferListPage>
           ],
           const SizedBox(height: 10),
           // 操作按钮行
+          // running=暂停+停止；pause=恢复；
+          // done=续传（断点续传）/再次执行（全量重扫）+ 更多（详情/删除，详情不再占卡片位置）
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
@@ -746,15 +780,15 @@ class _TransferListPageState extends State<TransferListPage>
                 _actionChip('暂停', Icons.pause, AppColors.warning, () => _pauseTask(task)),
                 const SizedBox(width: 8),
                 _actionChip('停止', Icons.stop, AppColors.danger, () => _stopTask(task)),
-              ],
-              if (task['isPause'] == true)
+              ] else if (task['isPause'] == true) ...[
                 _actionChip('恢复', Icons.play_arrow, AppColors.success, () => _resumeTask(task)),
-              if (task['isDone'] == true) ...[
-                _actionChip('详情', Icons.info_outline, AppColors.primary, () => _goDetail(task)),
+              ] else if (task['isDone'] == true) ...[
+                if (_canContinue(task))
+                  _actionChip('续传', Icons.restart_alt, AppColors.primary, () => _continueTask(task))
+                else
+                  _actionChip('再次执行', Icons.restart_alt, AppColors.primary, () => _restartTask(task)),
                 const SizedBox(width: 8),
                 _actionChip('更多', Icons.more_horiz, AppColors.textSub, () => _moreActions(task)),
-              ] else ...[
-                _actionChip('详情', Icons.info_outline, AppColors.primary, () => _goDetail(task)),
               ],
             ],
           ),

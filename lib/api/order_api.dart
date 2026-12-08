@@ -12,7 +12,8 @@ class OrderApi {
   static final ApiClient _req = ApiClient.instance;
 
   /// 创建订单（Web 同款）
-  static Future<dynamic> createOrder(dynamic giftId, String giftName, int giftNumber,
+  /// giftNumber 为字符串套餐号（如 1TB-M-2610），与后端 create 的 String 参数一致
+  static Future<dynamic> createOrder(dynamic giftId, String giftName, String giftNumber,
       {int multiNum = 0, int multiPrice = 0}) async {
     final result = await _req.postForm('/user/order/create', {
       'giftId': giftId,
@@ -38,7 +39,15 @@ class OrderApi {
 
   // ==================== 套餐 ====================
 
-  /// 套餐列表（按用户身份计算新客价）
+  /// 套餐商城配置卡（Web/App 共用 client_gift 渠道视图）：
+  /// 出现/顺序/角标/主题色/划线价/上下架窗口/价格元字符串/升级抵扣预览全部后端配置驱动
+  static Future<List<dynamic>> clientGiftList() async {
+    final result = await _req.get('/user/client/gift/list');
+    if (result.data is List) return (result.data as List).toList();
+    return [];
+  }
+
+  /// 套餐列表（按用户身份计算新客价，MP 小程序通道，Web/App 商城已改用 clientGiftList）
   static Future<ApiResult> mpGiftList() {
     return _req.get('/user/mp/gift/list');
   }
@@ -49,8 +58,9 @@ class OrderApi {
   }
 
   /// 升级订阅（已有 VIP 按差价建单，复用 Web 同款接口）
-  static Future<ApiResult> mpUpgradeOrder(dynamic giftId) {
-    return _req.postForm('/user/order/upgrade', {'giftId': giftId});
+  /// multiNum：b 卡升级份数（后端按份叠加差价/配额；未传默认 1，须放在 giftId 之后保持 X-IDE 签名顺序）
+  static Future<ApiResult> mpUpgradeOrder(dynamic giftId, {int multiNum = 1}) {
+    return _req.postForm('/user/order/upgrade', {'giftId': giftId, 'multiNum': multiNum});
   }
 
   /// 升级抵扣预览（只读不建单）：ids=逗号分隔 giftId
@@ -63,12 +73,21 @@ class OrderApi {
     return _req.postForm('/user/mp/order/check', {'orderId': orderId});
   }
 
-  // ==================== 支付（留桩） ====================
-  //
-  // App 端微信支付需要：
+  // ==================== 支付 ====================
+
+  /// App 支付宝支付：后端返回 orderStr（data.orderStr），交由客户端支付宝 SDK 唤起
+  /// 支付结果以异步回调 + 主动回查（checkOrder）为准
+  static Future<ApiResult> alipayApp(String orderId, String giftName) {
+    return _req.postForm('/user/order/alipay/app', {
+      'orderId': orderId,
+      'giftName': giftName,
+    });
+  }
+
+  // App 端微信支付待接入：
   //  1. 微信开放平台（open.weixin.qq.com）移动应用审核通过，拿到 AppID
   //  2. 微信支付商户号开通 APP 支付权限
-  //  3. 后端 /user/order/wechat 返回 App 支付签名参数（partnerId/prepayId/nonceStr/sign）
+  //  3. 后端返回 App 支付签名参数（partnerId/prepayId/nonceStr/sign）
   //  4. fluwx SDK 唤起支付
-  // 待用户提供上述资质后接入，当前 UI 侧按钮点击提示"支付渠道接入中"。
+  // 注：release 仍用 debug keystore 签名，微信开放平台注册前须换正式签名。
 }

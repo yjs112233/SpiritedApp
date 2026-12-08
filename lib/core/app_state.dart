@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import 'store.dart';
 import 'http_client.dart';
+import 'events.dart';
 
 class AppState extends ChangeNotifier {
   Map<String, dynamic>? _userInfo;
@@ -49,8 +50,10 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
-  /// 登录成功后调用（拉取用户信息并广播）
+  /// 登录成功后调用（拉取用户信息并广播；同时广播登录态版本，
+  /// 让壳内保活的云存储/传输/同步各 Tab 并行重载数据）
   Future<void> onLoginSuccess() async {
+    UiEvents.bumpAuth();
     await refresh();
   }
 
@@ -63,5 +66,13 @@ class AppState extends ChangeNotifier {
       _userInfo = null;
       notifyListeners();
     }
+  }
+
+  /// 退出登录后的本地复位（退出接口已由调用方调过，仅清态并广播）
+  void onLoggedOut() {
+    Store.clear();
+    _userInfo = null;
+    UiEvents.bumpAuth();
+    notifyListeners();
   }
 }

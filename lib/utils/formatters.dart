@@ -6,18 +6,21 @@ import 'dart:math';
 class Formatters {
   Formatters._();
 
-  /// 格式化文件大小（bytes 可为 num 或字符串形式的纯数字）
+  /// 格式化文件大小（1:1 对齐 Web 端 CommonTool.js formatFileSize，
+  /// bytes 可为 num 或字符串形式的纯数字；本文件是全 App 唯一的字节格式化入口）
   static String formatFileSize(dynamic bytes, [int decimalPoint = 2]) {
     final b = _toNum(bytes);
     if (b == 0) return '0 B';
     if (b == null) return '';
+    // 负数/NaN 兜底（Web 端此场景会显示 NaN，此处按 0 处理）
+    if (b < 0 || b.isNaN) return '0 B';
 
     const k = 1024.0;
     final dm = decimalPoint;
     const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
     var i = (log(b) / log(k)).floor();
 
-    // 修正：不足 1TB 但对数进到 4 的场景
+    // 与 Web 端一致：不足 1TB 但对数进到 4 的场景强制降为 GB
     if (i >= 4 && b < k * k * k * k) i = 3;
     if (i > sizes.length - 1) i = sizes.length - 1;
     if (i < 0) i = 0;
@@ -214,6 +217,9 @@ class TaskUtils {
   static bool isLessSuccess(String? status) => status == 'done_less_success';
   static bool isMostSuccess(String? status) => status == 'done_most_success';
   static bool isCanceled(String? status) => status == 'done_canceled';
+
+  /// 会话级文件数超限截断（done_over_limit）：续传对它是原地踏步，须走全量重扫
+  static bool isOverLimit(String? status) => status == 'done_over_limit';
 }
 
 /// 同步任务状态判定（移植自 Web 端 SyncTaskUtils.js）

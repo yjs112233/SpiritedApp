@@ -1,4 +1,4 @@
-package com.qianclouds.spirited_app
+package com.qianclouds.app
 
 import io.flutter.embedding.android.FlutterActivity
 

@@ -1,6 +1,9 @@
 /// 用户相关 API（对应 MP api/user.js）
 library;
 
+import 'dart:convert';
+import 'dart:ui';
+
 import '../core/crypto_util.dart';
 import '../core/http_client.dart';
 import '../core/store.dart';
@@ -10,21 +13,75 @@ class UserApi {
   UserApi._();
   static final ApiClient _req = ApiClient.instance;
 
-  /// 获取图形验证码图片（data 为 {key, img: data URI}，2 分钟有效）
-  /// 用途：① 密码登录连续失败达阈值后 /user/signin 要求携带；② 发码前人机验证
-  static Future<ApiResult> getKaptcha(String key) {
-    return _req.get('/user/kaptcha?key=$key');
+  /// ==================== 点选文字验证码（AJ-Captcha clickWord） ====================
+  ///
+  /// 后端集成 AJ-Captcha（anji-plus）Starter 并由网关包装：
+  /// - get/check 走现有 ReturnT + AES data 协议
+  /// - 点选坐标用下发的一次性 secretKey 做 AES-128-ECB/PKCS7 加密（官方前端同规则）
+  /// - check 通过后网关下发一次性 captchaToken（约 2 分钟有效），
+  ///   由 sms/login、signin 携带做二次校验
+
+  /// 获取点选验证码（data 为 {img, words, token, secretKey}）
+  static Future<ApiResult> getCaptcha() {
+    return _req.postForm('/user/captcha/get', {
+      'captchaType': 'clickWord',
+    }, showLoading: false);
   }
 
-  /// 发送登录短信验证码（App 端 2026-11-24 起改图形验证码人机验证；
-  /// 后端同日起支持 kaptcha 通道，auth 滑块通道保留给 Web/MP）
+  /// 校验点选坐标（[points] 为原图像素坐标，按点击顺序）
+  /// 通过时 data 为 {captchaToken}
+  static Future<ApiResult> checkCaptcha(
+      String token, String secretKey, List<Offset> points) {
+    final pointJson = jsonEncode(points
+        .map((p) => <String, dynamic>{'x': p.dx, 'y': p.dy})
+        .toList());
+    final encrypted = CryptoUtil.encryptAesEcb(pointJson, secretKey);
+    return _req.postForm('/user/captcha/check', {
+      'captchaType': 'clickWord',
+      'token': token,
+      'pointJson': encrypted,
+    });
+  }
+
+  /// 发送登录短信验证码（App 端 2026-11-26 起改点选文字人机验证，
+  /// captchaToken 由 /user/captcha/check 通过后下发）
   static Future<ApiResult> sendSmsLoginCode(
-      String phoneNumber, String kaptchaKey, String kaptchaValue) {
+      String phoneNumber, String captchaToken) {
     return _req.postForm('/user/sms/login', {
       'phoneNumber': phoneNumber,
-      'kaptchaKey': kaptchaKey,
-      'kaptchaValue': kaptchaValue,
+      'captchaToken': captchaToken,
     });
+  }
+
+  /// ==================== 邮箱注册（对应 Web qianclouds login.js 注册视图） ====================
+
+  /// 发送注册邮箱验证码（后端双通道：App 传 captchaToken，Web 传滑块 auth）
+  static Future<ApiResult> sendSignUpEmailCode(
+      String email, String captchaToken) {
+    return _req.postForm('/user/signup/email', {
+      'email': email,
+      'captchaToken': captchaToken,
+    }, showLoading: false);
+  }
+
+  /// 邮箱验证码注册（成功即自动登录，返回 data=token 并保存）
+  static Future<ApiResult> signUp(String email, String code, String password,
+      {String inviteCode = ''}) async {
+    final data = <String, dynamic>{
+      'email': email,
+      'verifyCode': code,
+      'password': password,
+      'timezone': Formatters.getTimezone(),
+      'device': 'mobile',
+    };
+    if (inviteCode.isNotEmpty) {
+      data['inviteCode'] = inviteCode;
+    }
+    final result = await _req.postForm('/user/signup', data);
+    if (result.data is String && (result.data as String).isNotEmpty) {
+      Store.saveToken(result.data as String);
+    }
+    return result;
   }
 
   /// 手机号验证码登录（新手机号自动创建账户），成功后保存 token
@@ -43,9 +100,9 @@ class UserApi {
   }
 
   /// 账号密码登录（账号支持手机号或邮箱，与官网同一账户体系）
-  /// 连续失败达阈值后端要求图形验证码（reason=maxAuthenticatedFail）
+  /// 连续失败达阈值后端要求点选验证码（reason=maxAuthenticatedFail）
   static Future<ApiResult> signIn(String account, String password,
-      {String kaptchaKey = '', String kaptchaValue = ''}) async {
+      {String captchaToken = ''}) async {
     final data = <String, dynamic>{
       'account': account,
       'password': password,
@@ -53,9 +110,8 @@ class UserApi {
       'timezone': Formatters.getTimezone(),
       'device': 'mobile',
     };
-    if (kaptchaKey.isNotEmpty) {
-      data['kaptchaKey'] = kaptchaKey;
-      data['kaptchaValue'] = kaptchaValue;
+    if (captchaToken.isNotEmpty) {
+      data['captchaToken'] = captchaToken;
     }
     final result = await _req.postForm('/user/signin', data);
     if (result.data is String && (result.data as String).isNotEmpty) {
@@ -133,7 +189,4 @@ class UserApi {
   /// 小程序端走 /user/wechat/miniappLogin（code 由 wx.login 获取）。
   /// App 端微信登录需：微信开放平台账号 + 移动应用审核通过 + fluwx SDK 唤起授权，
   /// 拿到 code 后调用后端专用接口换取 token。待用户提供开放平台信息后接入。
-
-  /// 生成 36 位缓存标识（图形验证码 key）
-  static String newCaptchaKey() => CryptoUtil.generateUuid();
 }

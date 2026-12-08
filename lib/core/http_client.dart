@@ -345,7 +345,9 @@ class ApiClient {
 
   ApiResult? _parseResponseText(dynamic text) {
     try {
-      final raw = jsonDecode(text.toString());
+      // dio 默认转换器在 content-type=json 时已把响应解析成 Map，
+      // 直接复用，避免对 Map.toString() 的非法 JSON 再次 jsonDecode 失败。
+      final dynamic raw = text is Map ? text : jsonDecode(text.toString());
       if (raw is! Map) return null;
       return ApiResult(
         code: (raw['code'] as num?)?.toInt() ?? 0,
@@ -410,12 +412,15 @@ class LoadingManager {
 
   static void show([String title = '加载中...']) {
     hide();
-    final ctx = ApiClient.navigatorKey.currentContext;
-    if (ctx == null) return;
+    // 注意：不能对 navigatorKey.currentContext 调 Overlay.of ——
+    // Navigator 自身 context 上方没有 Overlay 祖先（Overlay 是 Navigator 的
+    // 子组件），会抛空断言。取 NavigatorState.overlay 才是正确入口。
+    final overlay = ApiClient.navigatorKey.currentState?.overlay;
+    if (overlay == null) return;
     _entry = OverlayEntry(
       builder: (_) => _LoadingMask(title: title),
     );
-    Overlay.of(ctx, rootOverlay: true).insert(_entry!);
+    overlay.insert(_entry!);
   }
 
   static void hide() {
@@ -478,12 +483,14 @@ class Toast {
 
   static void show(String? msg, {int seconds = 2}) {
     if (msg == null || msg.isEmpty) return;
-    final ctx = ApiClient.navigatorKey.currentContext;
-    if (ctx == null) return;
+    // 同 LoadingManager.show：Navigator 自身 context 上方无 Overlay 祖先，
+    // 必须走 NavigatorState.overlay
+    final overlay = ApiClient.navigatorKey.currentState?.overlay;
+    if (overlay == null) return;
     final entry = OverlayEntry(
       builder: (_) => _ToastWidget(message: msg, seconds: seconds),
     );
-    Overlay.of(ctx, rootOverlay: true).insert(entry);
+    overlay.insert(entry);
     Future.delayed(Duration(seconds: seconds), () => entry.remove());
   }
 }

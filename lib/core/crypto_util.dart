@@ -40,6 +40,15 @@ class CryptoUtil {
     return encrypter.decrypt64(srcs, iv: useIv);
   }
 
+  /// AES-ECB 加密（AJ-Captcha 点选坐标，对应官方前端 aes.js：
+  /// AES-128-ECB/PKCS7，key 为下发的一次性 secretKey 原文）
+  static String encryptAesEcb(String plain, String keyStr) {
+    final key = e.Key.fromUtf8(keyStr);
+    final encrypter =
+        e.Encrypter(e.AES(key, mode: e.AESMode.ecb, padding: 'PKCS7'));
+    return encrypter.encrypt(plain).base64;
+  }
+
   /// 生成防重放盐值（X-APPL）
   ///
   /// 结构：pad(z,3) + uuid32 + pad(t,3)

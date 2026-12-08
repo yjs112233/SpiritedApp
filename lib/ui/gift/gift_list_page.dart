@@ -1,10 +1,12 @@
-/// 套餐订阅（对应 MP pages/gift/list）
+/// 套餐订阅（对应 Web MineGift.vue，后端 client_gift 配置化商城）
 ///
-/// 三层结构：套餐卡片横滑单选（PageView）→ 选中套餐权益（配额/速度/有效期 + 12 条会员权益）
-/// → 吸底订购按钮（当前订阅/升级订阅/立即订阅三态）+ 服务协议勾选。
+/// 卡片出现/顺序/角标/主题色/划线价/上下架窗口/价格/升级抵扣预览全部由
+/// `/user/client/gift/list`（ClientGiftDTO）驱动；本页只保留行为判定所需的
+/// seq（PLAN_NUMBERS 静态清单）与当前订阅匹配，与 Web 端隔离方案 v1 一致。
 ///
-/// 支付留桩：App 端微信支付需微信开放平台移动应用 + 商户号 APP 支付权限，
-/// 待资质就绪后接入；当前订购按钮提示「支付渠道接入中」。
+/// 页面结构：套餐卡片横滑单选（PageView）→ 选中套餐权益 → 吸底订购按钮 + 协议勾选。
+/// 支付：点「立即订阅」→ 建单 → 跳转订单详情页（OrderPayPage，选支付方式 + 确认支付）
+/// → 支付宝 SDK 唤起 → 回查交付。微信 App 支付待开放平台资质后接入。
 library;
 
 import 'dart:async';
@@ -16,16 +18,23 @@ import '../../core/http_client.dart';
 import '../../core/store.dart';
 import '../../theme.dart';
 import '../../utils/formatters.dart';
+import '../order/order_pay_page.dart';
 
-// 会员权益（所有付费套餐共有；容量/速度/时长/价格为动态值，来自接口）
-const List<String> _kBenedits = [
-  '全部云存储授权', '云盘在线管理', '绑定 10 个云盘', '任务自动排队',
-  '跨云传输功能', '文件夹传输', '支持100GB单文件', '文件秒传',
-  '智能多文件并行', '跨云同步功能', '天/周/月定时执行', '工单技术支持'
-];
+/// 在售套餐 seq → gift_number 静态号码表（对齐 Web GiftUtils.PLAN_NUMBERS）
+///
+/// 商城展示已由后端 client_gift 驱动，此表仅服务行为判定（当前订阅/升级目标/多份/叠加）。
+/// **后端上下架/换号时须同步维护此表**；未命中的新卡 seq=''，仍可正常展示与下单。
+const Map<String, String> _kPlanNumbers = {
+  'a': '2312Free',
+  'b': '1TB-M-2610',
+  'c': '100GB-D-26102',
+  'p': 'Unlimit-Forever-2609',
+  'h': 'Unlimit40-Y-2610',
+  'j': 'Unlimit-3M-2510',
+  'k': '10-Unlimit-3M-2609',
+};
 
-// 已下架但存量用户仍在订阅期的旧套餐（对齐 Web MineGift LEGACY_NUMBERS）：
-// 保留匹配使这部分用户仍可见「升级订阅」入口，补差由后端 upgradeOrder 计算
+/// 已下架但存量用户仍在订阅期的旧套餐（对齐 Web LEGACY_NUMBERS）
 const List<String> _kLegacyNumbers = [
   '4TB-90D-Y2608', 'Unlimit-HY-2602', 'Discount-Unlimit-Y2508',
   '5TB-M-2608', '500G-31D-Y2601', 'C-Personal-5TB-Y-2607', '3000G-30D-Y2601',
@@ -37,33 +46,11 @@ const List<String> _kLegacyNumbers = [
   'Fast-Unlimit/3Y'
 ];
 
-// 服务说明三要点（对齐 Web MineOrderV2 notesDialog）
-const List<Map<String, String>> _kNotePoints = [
-  {
-    'title': '合规安全通道',
-    'desc': '本产品基于官方API开发，不提供任何绕过官方限速的破解服务。您的实际传输速度和单文件大小上限，取决于您在对应云盘的官方会员权益以及QianClouds的通过权益。'
-  },
-  {
-    'title': '按量消耗配额，透明计费',
-    'desc': '数据传输（上传/下载/同步/备份等）按实际流量 1:1 消耗配额（如传输 1GB 文件，扣除 1GB 配额）。配额包支持随时叠加购买。'
-  },
-  {
-    'title': '受官方接口稳定性影响',
-    'desc': '云存储服务受各平台政策及接口波动影响，偶尔可能出现连接延迟，我们会第一时间跟进适配。'
-  }
-];
+/// 按量购买份数上限（对齐 Web 后端 MULTI_BUY_MAX）
+const int _kMultiBuyMax = 5;
 
-// 各云盘传输限制对照表（对齐 Web MineOrderV2 limitRules）
-const List<List<String>> _kLimitRules = [
-  ['阿里云盘', '受官方第三方权益包限制', '需在阿里云盘官方开通第三方应用流量包'],
-  ['123云盘', '官方会员上限 (10GB)', '受您 123云盘 官方会员等级影响'],
-  ['百度网盘', '官方SVIP上限 (20GB)', '受您 百度网盘 官方SVIP等级影响'],
-  ['115网盘', '受 QianClouds 订阅权益限制', '受115官方权益及本站通过权益影响'],
-  ['夸克网盘', '受 QianClouds 订阅权益限制', '受夸克官方权益及本站通过权益影响'],
-  ['迅雷网盘', '受 QianClouds 订阅权益限制', '受迅雷官方权益及本站通过权益影响'],
-  ['OneDrive', '受 QianClouds 订阅权益限制', '受Onedrive官方权益及本站通过权益影响'],
-  ['光鸭', '受 QianClouds 订阅权益限制', '受光鸭官方权益及本站通过权益影响'],
-];
+/// 免费卡默认主题色（后端未配置 color 时）
+const Color _kDefaultCardColor = Color(0xFF4F7FB0);
 
 class GiftListPage extends StatefulWidget {
   const GiftListPage({super.key});
@@ -75,20 +62,20 @@ class GiftListPage extends StatefulWidget {
 class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver {
   bool _isLoggedIn = true;
   bool _loading = true;
-  List<Map<String, dynamic>> _gifts = [];
+  List<Map<String, dynamic>> _cards = [];
   int _activeIndex = 0;
   bool _isVip = false;
   String _currentGiftNumber = '';
   bool _hasCurrentPlanMatch = false;
-  int _currentPriceFen = 0;
-  bool _agreed = false;
+  double _currentPlanPrice = 0;
+  int _multiNum = 1;
 
-  // 新客优惠倒计时（注册 3 天内，新客卡展示）
-  Timer? _countdownTimer;
+  // 倒计时统一时间基准：新客窗口（注册 3 天）与活动卡 endTimeTs 共用
+  int _nowMs = DateTime.now().millisecondsSinceEpoch;
   int? _newUserDeadline;
-  String _newUserCountdown = '';
+  Timer? _ticker;
 
-  final PageController _pageController = PageController(viewportFraction: 0.56);
+  final PageController _pageController = PageController(viewportFraction: 0.8);
 
   @override
   void initState() {
@@ -100,7 +87,7 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _countdownTimer?.cancel();
+    _ticker?.cancel();
     _pageController.dispose();
     super.dispose();
   }
@@ -124,333 +111,380 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
     // VIP 态与当前订阅套餐取缓存用户信息（mainGift，与 mine 页同源）
     final mainGift = Store.getUserInfo()?['mainGift'];
     final gift = mainGift is Map ? mainGift : <String, dynamic>{};
+    final createTimeTs = Store.getUserInfo()?['createTimeTs'];
     setState(() {
       _isVip = gift['isVip'] == true;
       _currentGiftNumber = gift['giftNumber']?.toString() ?? '';
+      _newUserDeadline = createTimeTs is num
+          ? createTimeTs.toInt() + 3 * 24 * 3600 * 1000
+          : null;
     });
-    _startNewUserCountdown();
     _loadGifts();
   }
 
   Future<void> _loadGifts() async {
     setState(() => _loading = true);
     try {
-      final result = await OrderApi.mpGiftList();
+      final list = await OrderApi.clientGiftList();
       if (!mounted) return;
-      if (!result.ok) {
-        Toast.show(result.data?.toString() ?? '套餐加载失败');
-        setState(() {
-          _loading = false;
-          _gifts = [];
-        });
-        return;
-      }
-      _applyGifts((result.data as List?)?.toList() ?? []);
+      _applyGifts(list);
     } catch (_) {
-      if (mounted) setState(() => _loading = false);
+      if (!mounted) return;
+      // 接口失败/未就绪：商城为空（与 Web loadClientGifts 一致）
+      setState(() {
+        _cards = [];
+        _loading = false;
+      });
     }
   }
 
-  /// 组装展示数据：动态值格式化 + 当前订阅标记（单序列按 mp_gift.sort，横滑选择）
   void _applyGifts(List<dynamic> list) {
-    final gifts = <Map<String, dynamic>>[];
+    final cards = <Map<String, dynamic>>[];
     for (final raw in list) {
       if (raw is! Map) continue;
-      final g = Map<String, dynamic>.from(raw);
-      g['priceText'] = _fenToYuan(g['priceFen']);
-      g['originalText'] = g['originalPriceFen'] != null && g['originalPriceFen'] != 0
-          ? _fenToYuan(g['originalPriceFen'])
-          : '';
-      g['sizeText'] = g['giftAddSize'] == -1
-          ? '无限'
-          : Formatters.formatFileSize(g['giftAddSize'], 0);
-      g['speedText'] = _speedOf(g);
-      g['timeText'] = _timeText(g['giftAddTime']);
-      g['isCurrent'] =
-          _currentGiftNumber.isNotEmpty && g['giftNumber'] == _currentGiftNumber;
-      gifts.add(g);
+      final card = Map<String, dynamic>.from(raw);
+      // app_sort 为负值：该卡不在 App 上架，不参与排序与展示（Web 端仍按 sort 正常展示）
+      final appSort = _num(card['appSort']);
+      if (appSort != null && appSort < 0) continue;
+      cards.add(card);
     }
-    final matchedIndex =
-        gifts.indexWhere((g) => g['isCurrent'] == true);
-    // 当前套餐可识别 = 在售列表命中或存量旧套餐；未识别/存量旧套餐价按 0 处理
-    final hasCurrentPlanMatch =
-        matchedIndex != -1 || _kLegacyNumbers.contains(_currentGiftNumber);
-    final currentPriceFen = matchedIndex != -1
-        ? (gifts[matchedIndex]['priceFen'] as num? ?? 0).toInt()
-        : 0;
-    // 列表变短时保护选中下标越界；首屏固定从第一张卡开始（不定位当前订阅）
-    final activeIndex = _activeIndex.clamp(0, gifts.isEmpty ? 0 : gifts.length - 1);
+    // App 端套餐排序：优先 app_sort（client_gift.appSort），缺失/全 0（旧缓存或未配置）回落 Web sort
+    cards.sort((a, b) {
+      final byApp = _appSortOf(a).compareTo(_appSortOf(b));
+      if (byApp != 0) return byApp;
+      final bySort = (_num(a['sort']) ?? 0).compareTo(_num(b['sort']) ?? 0);
+      if (bySort != 0) return bySort;
+      return _str(a['giftId']).compareTo(_str(b['giftId']));
+    });
+    // 当前套餐匹配：在售清单命中或存量旧套餐（对齐 Web hasCurrentPlanMatch）
+    final hasCurrentPlanMatch = _kLegacyNumbers.contains(_currentGiftNumber) ||
+        _kPlanNumbers.values.contains(_currentGiftNumber);
+    // 当前卡标价（salePrice，与后端 sourcePrice 口径一致；未识别存量旧套餐按 0）
+    double currentPlanPrice = 0;
+    for (final c in cards) {
+      if (_numberOf(c) == _currentGiftNumber && _currentGiftNumber.isNotEmpty) {
+        currentPlanPrice = _parsePrice(c['salePrice']);
+        break;
+      }
+    }
+    final activeIndex = _activeIndex.clamp(0, cards.isEmpty ? 0 : cards.length - 1);
     setState(() {
-      _gifts = gifts;
+      _cards = cards;
       _activeIndex = activeIndex;
       _hasCurrentPlanMatch = hasCurrentPlanMatch;
-      _currentPriceFen = currentPriceFen;
+      _currentPlanPrice = currentPlanPrice;
       _loading = false;
     });
+    _startTickerIfNeeded();
   }
 
-  /// mp_gift.speed 展示：纯数字按默认单位补 M/s（15 → 15M/s），
-  /// 带单位的文案原样显示，未配置回退 bandWidth 计算
-  String _speedOf(Map<String, dynamic> g) {
-    final raw = (g['speed'] ?? '').toString().trim();
-    if (raw.isNotEmpty) {
-      return RegExp(r'^\d+(\.\d+)?$').hasMatch(raw) ? '${raw}M/s' : raw;
+  // ==================== 倒计时 ticker ====================
+
+  bool get _newUserWindowActive =>
+      _newUserDeadline != null && _nowMs < _newUserDeadline!;
+
+  void _startTickerIfNeeded() {
+    final hasEndCountdown = _cards.any((c) => _endRemainMs(c) > 0);
+    final hasB = _cards.any((c) => _seqOf(c) == 'b');
+    final need = hasEndCountdown || (_newUserWindowActive && hasB);
+    if (need) {
+      _ticker ??= Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted) return;
+        setState(() => _nowMs = DateTime.now().millisecondsSinceEpoch);
+        _startTickerIfNeeded();
+      });
+    } else {
+      _ticker?.cancel();
+      _ticker = null;
     }
-    return '${g['bandWidth'] ?? 0}MB/s';
   }
 
-  /// 分转元展示（去尾零：2480 → '24.8'，2500 → '25'）
-  String _fenToYuan(dynamic fen) {
-    if (fen == null) return '';
-    final n = (fen as num).toDouble();
-    return ((n / 100).toStringAsFixed(2)).replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
+  int _endRemainMs(Map<String, dynamic> c) {
+    final end = _num(c['endTimeTs']);
+    if (end == null) return 0;
+    final remain = end.toInt() - _nowMs;
+    return remain < 0 ? 0 : remain;
   }
 
-  /// 天数 → 展示文案（30 → 1个月，90 → 3个月，>3650 即终身）
-  String _timeText(dynamic days) {
+  /// 倒计时格式化：天/时/分/秒四段（对齐 Web formatRemain）
+  String _fmtRemain(int ms) {
+    final t = ms < 0 ? 0 : ms;
+    final d = t ~/ 86400000;
+    final h = (t % 86400000) ~/ 3600000;
+    final m = (t % 3600000) ~/ 60000;
+    final s = (t % 60000) ~/ 1000;
+    String p2(int n) => n.toString().padLeft(2, '0');
+    return '${p2(d)}天${p2(h)}时${p2(m)}分${p2(s)}秒';
+  }
+
+  // ==================== client_gift 卡片字段访问器 ====================
+
+  String _str(dynamic v) => (v ?? '').toString();
+
+  num? _num(dynamic v) {
+    if (v == null || v == '') return null;
+    if (v is num) return v;
+    return num.tryParse(v.toString());
+  }
+
+  /// App 端排序键：优先 appSort（client_gift.app_sort），旧缓存无该字段时回落 Web sort
+  int _appSortOf(Map<String, dynamic> c) {
+    final a = _num(c['appSort']);
+    if (a != null) return a.toInt();
+    return (_num(c['sort']) ?? 0).toInt();
+  }
+
+  double _parsePrice(dynamic v) {
+    if (v is num) return v.toDouble();
+    final s = _str(v).replaceAll(RegExp(r'[^\d.]'), '');
+    return double.tryParse(s) ?? 0;
+  }
+
+  /// 元数值去尾零（59.00 → '59'，24.80 → '24.8'）
+  String _fmtYuan(double v) {
+    var s = v.toStringAsFixed(2);
+    s = s.replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
+    return s;
+  }
+
+  /// giftNumber 反查 seq（PLAN_NUMBERS）；未命中返回 ''
+  String _seqOf(Map<String, dynamic> c) {
+    final number = _numberOf(c);
+    for (final entry in _kPlanNumbers.entries) {
+      if (entry.value == number) return entry.key;
+    }
+    return '';
+  }
+
+  String _numberOf(Map<String, dynamic> c) => _str(c['giftNumber']);
+
+  bool _isCurrent(Map<String, dynamic> c) =>
+      _isVip && _currentGiftNumber.isNotEmpty && _numberOf(c) == _currentGiftNumber;
+
+  /// 主题色（client_gift.color #RRGGBB，未配置回落默认色）
+  Color _cardColor(Map<String, dynamic> c) {
+    var hex = _str(c['color']).trim();
+    if (hex.startsWith('#')) hex = hex.substring(1);
+    if (hex.length == 6) hex = 'FF$hex';
+    final v = int.tryParse(hex, radix: 16);
+    return v == null ? _kDefaultCardColor : Color(v);
+  }
+
+  /// 配额展示（giftAddSize 字节：-1=无限；对齐 Web fmtSize：≥1TB 用 TB，否则 GB）
+  String _sizeOf(Map<String, dynamic> c) {
+    final size = _num(c['giftAddSize']);
+    if (size == null) return '';
+    if (size == -1) return '无限';
+    if (size <= 0) return '';
+    final tb = size / 1024 / 1024 / 1024 / 1024;
+    if (tb >= 1) return '${_fmtYuan(double.parse(tb.toStringAsFixed(2)))}TB';
+    return '${(size / 1024 / 1024 / 1024).round()}GB';
+  }
+
+  /// 有效期文案（免费卡固定「每月」；超 10 年视为终身）
+  String _timeOf(Map<String, dynamic> c) {
+    if (_seqOf(c) == 'a') return '每月';
+    final days = _num(c['giftAddTime']);
     if (days == null) return '';
-    final d = (days as num).toInt();
+    final d = days.toInt();
     if (Formatters.isLifetimeDays(d)) return '终身';
-    if (d % 30 == 0) return '${d ~/ 30}个月';
+    if (d > 0 && d % 30 == 0) return '${d ~/ 30}个月';
     return '$d天';
   }
 
-  // ==================== 新客优惠倒计时 ====================
-
-  void _startNewUserCountdown() {
-    _countdownTimer?.cancel();
-    _countdownTimer = null;
-    final createTimeTs = Store.getUserInfo()?['createTimeTs'];
-    if (createTimeTs == null) return;
-    final deadline = (createTimeTs as num).toInt() + 3 * 24 * 3600 * 1000;
-    _newUserDeadline = deadline;
-    _tickNewUserCountdown();
-    if (_newUserCountdown.isNotEmpty) {
-      _countdownTimer = Timer.periodic(
-          const Duration(seconds: 1), (_) => _tickNewUserCountdown(fromTimer: true));
-    }
+  /// 最高速度（client_gift.speed 原样透传，未配置回落 bandWidth MB）
+  String _speedOf(Map<String, dynamic> c) {
+    final speed = _str(c['speed']).trim();
+    if (speed.isNotEmpty) return speed;
+    final bw = _num(c['bandWidth']);
+    return bw == null ? '' : '${bw.toInt()}MB';
   }
 
-  void _tickNewUserCountdown({bool fromTimer = false}) {
-    final deadline = _newUserDeadline;
-    if (deadline == null) return;
-    final remain = deadline - DateTime.now().millisecondsSinceEpoch;
-    if (remain <= 0) {
-      _countdownTimer?.cancel();
-      _countdownTimer = null;
-      final expired = fromTimer;
-      if (mounted) setState(() => _newUserCountdown = '');
-      // 页面停留期间过期才需重刷（initPage 流程中的初始过期随后自会 loadGifts）
-      if (expired) _loadGifts();
-      return;
-    }
-    final h = remain ~/ 3600000;
-    final m = (remain % 3600000) ~/ 60000;
-    final s = (remain % 60000) ~/ 1000;
-    String pad2(int n) => n.toString().padLeft(2, '0');
-    final text = '${pad2(h)}:${pad2(m)}:${pad2(s)}';
-    if (text != _newUserCountdown && mounted) {
-      setState(() => _newUserCountdown = text);
-    }
+  /// 实售价（新客窗口内 deep，否则 sale）
+  String _priceText(Map<String, dynamic> c) {
+    final newUser = c['newUserPrice'] == true;
+    final deep = _str(c['deepSalePrice']);
+    final sale = _str(c['salePrice']);
+    return '¥${newUser && deep.isNotEmpty ? deep : sale}';
   }
 
-  // ==================== 订购三态 ====================
-
-  /// 选中套餐的订购态：当前订阅(禁用) / VIP 且套餐可识别且价格更高 → 升级订阅 / 其余 立即订阅
-  Map<String, dynamic> _orderMode(Map<String, dynamic>? gift) {
-    if (gift == null) return {'text': '立即订阅', 'disabled': true, 'upgrade': false};
-    if (gift['isCurrent'] == true) {
-      return {'text': '当前订阅', 'disabled': true, 'upgrade': false};
+  /// 划线价展示判定（对齐 Web showOriginalPrice）
+  bool _showOriginal(Map<String, dynamic> c) {
+    if (c['newUserPrice'] == true && _str(c['deepSalePrice']).isNotEmpty) {
+      return _str(c['salePrice']).isNotEmpty;
     }
-    final priceFen = (gift['priceFen'] as num? ?? 0).toInt();
-    if (_isVip && _hasCurrentPlanMatch && priceFen > _currentPriceFen) {
-      return {'text': '升级订阅', 'disabled': false, 'upgrade': true};
-    }
-    return {'text': '立即订阅', 'disabled': false, 'upgrade': false};
+    final original = _str(c['originalPrice']);
+    if (original.isEmpty) return false;
+    return _parsePrice(original) != _parsePrice(c['salePrice']);
   }
 
-  /// 协议勾选 → 下单（支付留桩：待微信开放平台资质后接入 App 支付）
-  Future<void> _handlePay() async {
+  String _originalText(Map<String, dynamic> c) {
+    if (c['newUserPrice'] == true && _str(c['deepSalePrice']).isNotEmpty) {
+      return '¥${_str(c['salePrice'])}';
+    }
+    return '¥${_str(c['originalPrice'])}';
+  }
+
+  /// 卡实售价（数值）：新客窗口内 deep，否则 sale
+  double _planPrice(Map<String, dynamic> c) {
+    final newUser = c['newUserPrice'] == true;
+    final deep = _str(c['deepSalePrice']);
+    return _parsePrice(newUser && deep.isNotEmpty ? deep : c['salePrice']);
+  }
+
+  bool _isUpgradeTarget(Map<String, dynamic> c) =>
+      _planPrice(c) > _currentPlanPrice;
+
+  /// 补差价展示（对齐 Web upgradeEntry）：VIP + 当前套餐可识别 + 目标价更高 + 后端已下发 credit/diff
+  Map<String, String>? _upgradeEntry(Map<String, dynamic> c) {
+    if (!(_isVip && _hasCurrentPlanMatch && _isUpgradeTarget(c))) return null;
+    final credit = _str(c['credit']);
+    final diff = _str(c['diff']);
+    if (credit.isEmpty || diff.isEmpty) return null;
+    return {'credit': credit, 'diff': diff};
+  }
+
+  /// 按量直购入口（仅 b 卡）：b 在期订阅者（叠加购买）或未命中当前套餐的用户
+  bool _multiBuyVisible(Map<String, dynamic> c) {
+    if (_seqOf(c) != 'b') return false;
+    return _isCurrent(c) || !(_isVip && _hasCurrentPlanMatch);
+  }
+
+  /// 份数控件展示（b 卡直购/叠加人群或升级目标）
+  bool _multiStepperVisible(Map<String, dynamic> c) =>
+      _seqOf(c) == 'b' && (_multiBuyVisible(c) || _upgradeEntry(c) != null);
+
+  double _multiUnitPrice(Map<String, dynamic> c) => _planPrice(c);
+
+  double _multiOriginalUnit(Map<String, dynamic> c) {
+    final newUser = c['newUserPrice'] == true;
+    final original = _str(c['originalPrice']);
+    final unit = newUser ? _str(c['salePrice']) : (original.isNotEmpty ? original : _str(c['salePrice']));
+    return _parsePrice(unit);
+  }
+
+  String _multiPriceText(Map<String, dynamic> c) =>
+      _fmtYuan(_multiNum * _multiUnitPrice(c));
+
+  String _multiOriginalText(Map<String, dynamic> c) =>
+      _fmtYuan(_multiNum * _multiOriginalUnit(c));
+
+  /// 升级模式 N 份实时差价：diff(N) = 单份diff + (N-1)×单份目标价(credit+diff)
+  String _multiUpgradeDiffText(Map<String, dynamic> c) {
+    final entry = _upgradeEntry(c);
+    if (entry == null) return '';
+    final unitDiff = double.tryParse(entry['diff']!) ?? 0;
+    if (_multiNum <= 1) return entry['diff']!;
+    final unitTarget = unitDiff + (double.tryParse(entry['credit']!) ?? 0);
+    return _fmtYuan(unitDiff + (_multiNum - 1) * unitTarget);
+  }
+
+  void _multiStep(int delta) {
+    final next = _multiNum + delta;
+    if (next < 1 || next > _kMultiBuyMax) return;
+    setState(() => _multiNum = next);
+  }
+
+  // ==================== 订购态（对齐 Web 按钮分支） ====================
+
+  ({String text, bool enabled, String kind}) _orderMode(Map<String, dynamic>? c) {
+    if (c == null) return (text: '立即订阅', enabled: false, kind: 'none');
+    final seq = _seqOf(c);
+    if (_isCurrent(c)) {
+      // b 卡在期订阅：开放叠加购买（复用按量链路）
+      if (seq == 'b') return (text: '叠加购买', enabled: true, kind: 'multi');
+      return (text: '当前订阅', enabled: false, kind: 'current');
+    }
+    // 免费卡免费用户即当前订阅；付费用户无需订购（￥0 不提供下单）
+    if (seq == 'a') return (text: '无需订购', enabled: false, kind: 'free');
+    if (_isVip && _hasCurrentPlanMatch && _isUpgradeTarget(c)) {
+      return (text: '升级订阅', enabled: true, kind: 'upgrade');
+    }
+    if (_isVip && _hasCurrentPlanMatch) {
+      return (text: '无需订购', enabled: false, kind: 'free');
+    }
+    if (_multiBuyVisible(c)) return (text: '立即订阅', enabled: true, kind: 'multi');
+    return (text: '立即订阅', enabled: true, kind: 'normal');
+  }
+
+  /// 建单 → 进入订单详情页（选支付方式 + 勾选协议 + 确认支付）→ 回查交付 → 刷新
+  /// （对齐 Web MineOrderV2 流程；协议勾选已迁至订单详情页底部）
+  Future<void> _handleOrder() async {
     if (Store.getToken().isEmpty) {
       await Navigator.pushNamed(context, '/login');
       _initPage();
       return;
     }
-    if (_gifts.isEmpty) return;
-    final gift = _gifts[_activeIndex];
-    if (_orderMode(gift)['disabled'] == true) return;
-    if (!_agreed) {
-      // 未勾选协议：弹小卡片确认（同意并支付）
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('确认协议', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
-          content: GestureDetector(
-            onTap: () {
-              Navigator.pop(ctx, false);
-              _openNotes();
-            },
-            child: const Text(
-              '已阅读《QianClouds服务说明》',
-              style: TextStyle(fontSize: 14, color: AppColors.primary),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消', style: TextStyle(color: AppColors.textWeak)),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('同意并支付', style: TextStyle(color: AppColors.primary)),
-            ),
-          ],
-        ),
-      );
-      if (ok != true || !mounted) return;
-      setState(() => _agreed = true);
+    if (_cards.isEmpty) return;
+    final card = _cards[_activeIndex];
+    final mode = _orderMode(card);
+    if (!mode.enabled) return;
+
+    final giftId = _str(card['giftId']);
+    final giftNumber = _numberOf(card);
+    final giftName = _str(card['giftName']);
+    if (giftId.isEmpty) {
+      Toast.show('套餐信息异常，请稍后重试');
+      return;
     }
-    // TODO(支付留桩)：接入 fluwx App 支付（下单 → 拉起支付 → 核查）
-    Toast.show('支付渠道接入中，敬请期待');
-  }
 
-  // ==================== 服务说明弹窗 ====================
+    // 1) 服务端建单（金额/权益以服务端 order 为准，客户端不可篡改）
+    dynamic orderData;
+    try {
+      if (mode.kind == 'upgrade') {
+        final res = await OrderApi.mpUpgradeOrder(
+          giftId,
+          multiNum: _seqOf(card) == 'b' ? _multiNum : 1,
+        );
+        orderData = res.data;
+      } else {
+        final isMulti = mode.kind == 'multi';
+        orderData = await OrderApi.createOrder(
+          giftId,
+          giftName,
+          giftNumber,
+          multiNum: isMulti ? _multiNum : 0,
+          multiPrice: 0,
+        );
+      }
+    } catch (_) {
+      return; // ApiClient 已 toast
+    }
+    if (!mounted) return;
+    if (orderData is! Map) {
+      Toast.show('下单失败，请稍后重试');
+      return;
+    }
+    final orderId = _str(orderData['id']);
+    if (orderId.isEmpty) {
+      Toast.show('下单失败，请稍后重试');
+      return;
+    }
 
-  Future<void> _openNotes() async {
-    await showDialog(
-      context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        child: SizedBox(
-          height: MediaQuery.of(ctx).size.height * 0.75,
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
-                child: const Text(
-                  'QianClouds 服务协议与使用须知',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                ),
-              ),
-              const Divider(height: 1, color: AppColors.border),
-              Expanded(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-                  child: _buildNotesBody(),
-                ),
-              ),
-              const Divider(height: 1, color: AppColors.border),
-              SizedBox(
-                width: double.infinity,
-                child: TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('我知道了', style: TextStyle(color: AppColors.primary)),
-                ),
-              ),
-            ],
-          ),
+    // 2) 零元升级单：后端建单即 SUCCESS 并同步交付权益，无支付环节
+    final payMoney = double.tryParse(_str(orderData['payMoney'])) ?? 0;
+    final isUpgradeOrder = orderData['creditPrice'] != null;
+    if (isUpgradeOrder && payMoney <= 0) {
+      Toast.show('升级成功');
+      _initPage();
+      return;
+    }
+
+    // 3) 进入订单详情页：选择支付方式 → 点击「确认支付」才真正拉起支付 SDK
+    final success = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => OrderPayPage(
+          order: Map<String, dynamic>.from(orderData as Map),
+          isUpgrade: isUpgradeOrder,
         ),
       ),
     );
-  }
-
-  Widget _buildNotesBody() {
-    TextSpan bold(String s) => TextSpan(
-          text: s,
-          style: const TextStyle(fontWeight: FontWeight.w600, color: AppColors.textMain),
-        );
-    Widget text(String s) => Text(s,
-        style: const TextStyle(fontSize: 12.5, height: 1.6, color: AppColors.textSub));
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        text('请您在订阅前了解我们的服务机制。QianClouds 致力于提供合规、安全的云端数据备份与同步通道：'),
-        for (final p in _kNotePoints) ...[
-          const SizedBox(height: 10),
-          Text(p['title']!,
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textMain)),
-          const SizedBox(height: 3),
-          text(p['desc']!),
-        ],
-        const Divider(height: 28, color: AppColors.border),
-        text('感谢您选择 QianClouds。为了让您获得最佳的数据备份与同步体验，并保障您的账号安全，请仔细阅读以下服务说明：'),
-        const SizedBox(height: 10),
-        const Text('一、 服务定位与安全机制',
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textMain)),
-        const SizedBox(height: 3),
-        text('QianClouds 是一款纯云端的多云存储数据资产安全服务平台，通过各云盘官方授权的 API 接口为您提供文件备份、同步与传输服务。'),
-        Text.rich(TextSpan(children: [
-          bold('不破解、不存数据：'),
-          const TextSpan(
-              text: '我们绝不提供任何绕过云存储官方限制或破解会员权益的服务。QianClouds 仅作为数据传输通道，不私自存储您的任何文件内容，保障您的隐私安全。'),
-        ]), style: const TextStyle(fontSize: 12.5, height: 1.6, color: AppColors.textSub)),
-        Text.rich(TextSpan(children: [
-          bold('速度与权限规则：'),
-          const TextSpan(
-              text: 'QianClouds 提供传输通道和带宽配额，但具体的下载/上传速度以及单文件大小限制，需遵循您所在云盘的官方规则。若需提升传输速度或解除大文件限制，请前往对应云盘官方购买相关权益。'),
-        ]), style: const TextStyle(fontSize: 12.5, height: 1.6, color: AppColors.textSub)),
-        const SizedBox(height: 10),
-        const Text('二、 计费与配额消耗规则',
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textMain)),
-        const SizedBox(height: 3),
-        Text.rich(TextSpan(children: [
-          bold('配额消耗逻辑：'),
-          const TextSpan(
-              text: '在您使用产品的备份、同步、上传或下载等传输功能时，系统将按文件实际大小，1:1 消耗您的数据传输配额。（例如：成功传输一个 5GB 的视频，将扣除 5GB 配额）。'),
-        ]), style: const TextStyle(fontSize: 12.5, height: 1.6, color: AppColors.textSub)),
-        Text.rich(TextSpan(children: [
-          bold('配额有效期：'),
-          const TextSpan(
-              text: '所有订阅许可均按年计费。配额包支持重复购买且叠加使用，配额包自购买之日起有效期为 1 年，到期未使用完的配额将自动清零。'),
-        ]), style: const TextStyle(fontSize: 12.5, height: 1.6, color: AppColors.textSub)),
-        Text.rich(TextSpan(children: [
-          bold('任务重试提示：'),
-          const TextSpan(
-              text: '如因网络波动或接口异常导致任务失败并自动重试，自动重试不会消耗你的配额，仅当文件传输成功后扣减配额。但为了传输可靠性，建议您在进行大批量数据同步前，先使用少量文件测试通道连通性。'),
-        ]), style: const TextStyle(fontSize: 12.5, height: 1.6, color: AppColors.textSub)),
-        const SizedBox(height: 10),
-        const Text('三、 各大云盘传输限制对照表',
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textMain)),
-        const SizedBox(height: 3),
-        text('为避免因官方规则调整带来的误解，以下为目前各云盘在第三方工具（即本平台）调用时的常见限制参考。具体限制以云盘官方最新政策为准。'),
-        const SizedBox(height: 8),
-        _buildLimitTable(),
-        const SizedBox(height: 8),
-        text('若您遇到提示"文件过大"或"限速"，通常是由于云盘官方限制了非会员或第三方调用权限，建议检查您在该云盘的官方会员状态。'),
-      ],
-    );
-  }
-
-  Widget _buildLimitTable() {
-    return Table(
-      border: TableBorder.all(color: AppColors.border, width: 0.5),
-      defaultVerticalAlignment: TableCellVerticalAlignment.middle,
-      columnWidths: const <int, TableColumnWidth>{
-        0: FixedColumnWidth(70),
-        1: FlexColumnWidth(1.1),
-        2: FlexColumnWidth(1.4),
-      },
-      children: [
-        TableRow(
-          decoration: BoxDecoration(color: AppColors.primaryLight),
-          children: const [
-            _LimitCell('云盘平台', header: true),
-            _LimitCell('单文件大小限制\n（第三方API）', header: true),
-            _LimitCell('传输速度影响说明', header: true),
-          ],
-        ),
-        for (final row in _kLimitRules)
-          TableRow(
-            children: [
-              _LimitCell(row[0]),
-              _LimitCell(row[1]),
-              _LimitCell(row[2]),
-            ],
-          ),
-      ],
-    );
+    if (!mounted) return;
+    if (success == true) {
+      Toast.show('支付成功');
+      _initPage();
+    }
   }
 
   // ==================== 视图 ====================
@@ -461,7 +495,7 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
       backgroundColor: AppColors.pageBg,
       appBar: AppBar(title: const Text('套餐订阅')),
       body: !_isLoggedIn ? _buildLoginCard() : _buildBody(),
-      bottomNavigationBar: _isLoggedIn ? _buildOrderBar() : null,
+      bottomNavigationBar: _isLoggedIn && _cards.isNotEmpty ? _buildOrderBar() : null,
     );
   }
 
@@ -492,10 +526,10 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
   }
 
   Widget _buildBody() {
-    if (_loading && _gifts.isEmpty) {
+    if (_loading && _cards.isEmpty) {
       return const Center(child: CircularProgressIndicator(color: AppColors.primary));
     }
-    if (_gifts.isEmpty) {
+    if (_cards.isEmpty) {
       return const Center(
         child: Text('暂无可订阅套餐', style: TextStyle(fontSize: 14, color: AppColors.textWeak)),
       );
@@ -504,163 +538,44 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
         _buildCards(),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
         _buildBenefitCard(),
         const SizedBox(height: 12),
       ],
     );
   }
 
-  /// 套餐卡片横滑（选中可见窗口左侧卡）
+  /// 套餐卡片横滑（client_gift 顺序即后端 sort；b 卡头部为份数步进控件）
   Widget _buildCards() {
     return Column(
       children: [
         SizedBox(
-          height: 190,
+          height: 232,
           child: PageView.builder(
             controller: _pageController,
-            itemCount: _gifts.length,
+            itemCount: _cards.length,
             onPageChanged: (i) => setState(() => _activeIndex = i),
             itemBuilder: (_, i) {
-              final gift = _gifts[i];
-              final active = i == _activeIndex;
+              final card = _cards[i];
               return GestureDetector(
                 onTap: () {
+                  if (i == _activeIndex) return;
                   _pageController.animateToPage(
                     i,
                     duration: const Duration(milliseconds: 250),
                     curve: Curves.ease,
                   );
                 },
-                child: Container(
-                  margin: EdgeInsets.fromLTRB(6, active ? 4 : 10, 6, active ? 4 : 10),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                        color: active ? AppColors.primary : Colors.transparent, width: 1.5),
-                    boxShadow: active
-                        ? [
-                            BoxShadow(
-                              color: AppColors.primary.withValues(alpha:0.12),
-                              blurRadius: 12,
-                              offset: const Offset(0, 4),
-                            )
-                          ]
-                        : null,
-                  ),
-                  child: Stack(
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    gift['sizeText']?.toString() ?? '',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                        fontSize: 22,
-                                        fontWeight: FontWeight.bold,
-                                        color: AppColors.textMain),
-                                  ),
-                                ),
-                                if (gift['isCurrent'] == true)
-                                  _buildBadge('当前订阅', AppColors.success)
-                                else if (gift['groupType'] == 'new_user' &&
-                                    gift['newUserPrice'] != null)
-                                  _buildBadge('新客专享', AppColors.warning),
-                              ],
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              gift['subtitle']?.toString() ?? '',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 12, color: AppColors.textSub),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              '最高${gift['speedText']} · ${gift['timeText']}',
-                              style: const TextStyle(fontSize: 11, color: AppColors.textWeak),
-                            ),
-                            const Spacer(),
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.baseline,
-                              textBaseline: TextBaseline.alphabetic,
-                              children: [
-                                const Text('¥',
-                                    style: TextStyle(fontSize: 13, color: AppColors.danger)),
-                                const SizedBox(width: 1),
-                                Text(
-                                  gift['priceText']?.toString() ?? '',
-                                  style: const TextStyle(
-                                      fontSize: 26,
-                                      fontWeight: FontWeight.bold,
-                                      color: AppColors.danger),
-                                ),
-                                if ((gift['originalText'] ?? '').toString().isNotEmpty) ...[
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    '¥${gift['originalText']}',
-                                    style: const TextStyle(
-                                        fontSize: 11,
-                                        color: AppColors.textWeak,
-                                        decoration: TextDecoration.lineThrough),
-                                  ),
-                                ],
-                                if (gift['groupType'] == 'new_user' &&
-                                    gift['newUserPrice'] != null &&
-                                    _newUserCountdown.isNotEmpty) ...[
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                      '限时 $_newUserCountdown',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontSize: 10, color: AppColors.warning),
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                      // 选中角标
-                      if (i == _activeIndex)
-                        Positioned(
-                          right: 0,
-                          top: 0,
-                          child: Container(
-                            padding: const EdgeInsets.fromLTRB(8, 2, 4, 2),
-                            decoration: const BoxDecoration(
-                              color: AppColors.primary,
-                              borderRadius: BorderRadius.only(
-                                topRight: Radius.circular(13),
-                                bottomLeft: Radius.circular(12),
-                              ),
-                            ),
-                            child: const Icon(Icons.check, size: 14, color: Colors.white),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
+                child: _buildCard(card, active: i == _activeIndex),
               );
             },
           ),
         ),
         const SizedBox(height: 8),
-        // 位置指示点
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            for (var i = 0; i < _gifts.length; i++)
+            for (var i = 0; i < _cards.length; i++)
               Container(
                 width: i == _activeIndex ? 14 : 5,
                 height: 5,
@@ -676,23 +591,240 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
     );
   }
 
-  Widget _buildBadge(String text, Color color) {
+  Widget _buildCard(Map<String, dynamic> card, {required bool active}) {
+    final color = _cardColor(card);
+    final current = _isCurrent(card);
+    final badge = current ? '当前订阅' : _str(card['badge']);
+    final name = _str(card['giftName']);
+    final subtitle = _str(card['subtitle']);
+    final speed = _speedOf(card);
+    final stepperVisible = _multiStepperVisible(card);
+    final upgrade = _upgradeEntry(card);
+    final multiBuy = _multiBuyVisible(card);
+    final showNewUserPromo = _seqOf(card) == 'b' && _newUserWindowActive;
+    final endRemain = _endRemainMs(card);
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      margin: EdgeInsets.fromLTRB(6, active ? 2 : 8, 6, active ? 2 : 8),
       decoration: BoxDecoration(
-        color: color.withValues(alpha:0.12),
-        borderRadius: BorderRadius.circular(4),
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: active ? color : AppColors.border,
+          width: active ? 1.6 : 1,
+        ),
+        boxShadow: active
+            ? [BoxShadow(color: color.withValues(alpha: 0.16), blurRadius: 14, offset: const Offset(0, 5))]
+            : null,
       ),
-      child: Text(text,
-          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: color)),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // 主题色顶部彩条（配置色驱动）
+              Container(height: 5, color: color),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.textMain),
+                      ),
+                      if (subtitle.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11, color: AppColors.textWeak),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      // 配额：b 卡份数控件（− 1TB ×N +），其余静态值
+                      if (stepperVisible)
+                        _buildSizeStepper(card, color)
+                      else
+                        Text(
+                          _sizeOf(card),
+                          style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: color),
+                        ),
+                      const SizedBox(height: 8),
+                      const Divider(height: 1, color: AppColors.border),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _buildMeta('有效期', _timeOf(card)),
+                          ),
+                          Container(width: 1, height: 22, color: AppColors.border),
+                          Expanded(
+                            child: _buildMeta('最高速度', speed.isEmpty ? '-' : '$speed/s'),
+                          ),
+                        ],
+                      ),
+                      const Spacer(),
+                      _buildPriceLine(card, multiBuy: multiBuy, upgrade: upgrade),
+                      if (showNewUserPromo || endRemain > 0) ...[
+                        const SizedBox(height: 4),
+                        _buildPromoBar(
+                          showNewUserPromo && _newUserDeadline != null
+                              ? _newUserDeadline! - _nowMs
+                              : endRemain,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (badge.isNotEmpty)
+            Positioned(
+              right: 0,
+              top: 5,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                decoration: BoxDecoration(
+                  color: color,
+                  borderRadius: const BorderRadius.only(
+                    bottomLeft: Radius.circular(10),
+                    bottomRight: Radius.circular(10),
+                  ),
+                ),
+                child: Text(
+                  badge,
+                  style: const TextStyle(
+                      fontSize: 10, fontWeight: FontWeight.w600, color: Colors.white),
+                ),
+              ),
+            ),
+          if (active)
+            Positioned(
+              left: 12,
+              top: 8,
+              child: Icon(Icons.check_circle, size: 16, color: color),
+            ),
+        ],
+      ),
     );
   }
 
-  /// 选中套餐权益：三指标 + 会员权益网格（公共 12 条 + 套餐 ext 额外权益）
+  Widget _buildMeta(String label, String value) {
+    return Column(
+      children: [
+        Text(label, style: const TextStyle(fontSize: 10, color: AppColors.textWeak)),
+        const SizedBox(height: 2),
+        Text(value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textMain)),
+      ],
+    );
+  }
+
+  /// b 卡配额份数步进（− 1TB ×N +），N 与价格区联动
+  Widget _buildSizeStepper(Map<String, dynamic> card, Color color) {
+    final sizeText = _sizeOf(card);
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        _stepBtn(Icons.remove, color, () => _multiStep(-1)),
+        const SizedBox(width: 10),
+        Text(
+          sizeText.isEmpty ? '×$_multiNum' : '$sizeText ×$_multiNum',
+          style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: color),
+        ),
+        const SizedBox(width: 10),
+        _stepBtn(Icons.add, color, () => _multiStep(1)),
+      ],
+    );
+  }
+
+  Widget _stepBtn(IconData icon, Color color, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 22,
+        height: 22,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(color: color.withValues(alpha: 0.7)),
+        ),
+        child: Icon(icon, size: 14, color: color),
+      ),
+    );
+  }
+
+  /// 价格区：按量/升级/普通三种展示（对齐 Web plan-price 三分支）
+  Widget _buildPriceLine(Map<String, dynamic> card,
+      {required bool multiBuy, required Map<String, String>? upgrade}) {
+    String? original;
+    String main;
+    if (multiBuy) {
+      original = _showOriginal(card) ? '¥${_multiOriginalText(card)}' : null;
+      main = '¥${_multiPriceText(card)}';
+    } else if (upgrade != null) {
+      final multi = _multiStepperVisible(card) && _multiNum > 1;
+      original = multi ? '¥${_multiOriginalText(card)}' : _priceText(card);
+      main = '¥${multi ? _multiUpgradeDiffText(card) : upgrade['diff']}';
+    } else {
+      original = _showOriginal(card) ? _originalText(card) : null;
+      main = _priceText(card);
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
+      children: [
+        if (original != null) ...[
+          Text(
+            original,
+            style: const TextStyle(
+                fontSize: 11, color: AppColors.textWeak, decoration: TextDecoration.lineThrough),
+          ),
+          const SizedBox(width: 6),
+        ],
+        Text(
+          main,
+          style: const TextStyle(
+              fontSize: 22, fontWeight: FontWeight.w800, color: AppColors.danger),
+        ),
+        if (upgrade != null || multiBuy) ...[
+          const SizedBox(width: 4),
+          Text(
+            upgrade != null ? '升级补差' : '按量',
+            style: const TextStyle(fontSize: 10, color: AppColors.textWeak),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildPromoBar(int remainMs) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        const Icon(Icons.timer_outlined, size: 12, color: AppColors.danger),
+        const SizedBox(width: 3),
+        Text(
+          '剩余 ${_fmtRemain(remainMs)}',
+          style: const TextStyle(fontSize: 10.5, color: AppColors.danger, fontWeight: FontWeight.w600),
+        ),
+      ],
+    );
+  }
+
+  /// 选中套餐权益（后端 ext 即该套餐完整权益清单，只展示当前套餐，不与免费版对比）
   Widget _buildBenefitCard() {
-    final gift = _gifts[_activeIndex];
-    final ext = gift['ext'] is List ? gift['ext'] as List : [];
-    final benefits = [..._kBenedits, ...ext.map((e) => e.toString())];
+    final selected = _cards[_activeIndex];
+    final benefits = _extOf(selected);
 
     return Container(
       decoration: BoxDecoration(
@@ -705,39 +837,74 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
         children: [
           Row(
             children: [
-              _buildValueItem(gift['sizeText']?.toString() ?? '', '传输配额'),
-              _buildValueItem(gift['speedText']?.toString() ?? '', '最高速度'),
-              _buildValueItem(gift['timeText']?.toString() ?? '', '有效期'),
+              _buildValueItem(_sizeOf(selected), '传输配额'),
+              _buildValueItem('${_speedOf(selected)}/s', '最高速度'),
+              _buildValueItem(_timeOf(selected), '有效期'),
             ],
           ),
           const Divider(height: 24, color: AppColors.border),
-          const Text('会员权益',
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.textMain)),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 10,
-            runSpacing: 8,
-            children: [
-              for (final b in benefits)
-                SizedBox(
-                  width: (MediaQuery.of(context).size.width - 32 - 32 - 10) / 2,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.check_circle, size: 13, color: AppColors.success),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: Text(
-                          b,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12, color: AppColors.textSub),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
+          const Text('本套餐权益',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textMain)),
+          const SizedBox(height: 8),
+          if (benefits.isEmpty)
+            const Text('暂无权益说明',
+                style: TextStyle(fontSize: 12, color: AppColors.textWeak))
+          else
+            _buildBenefitList(benefits),
+        ],
+      ),
+    );
+  }
+
+  List<String> _extOf(Map<String, dynamic>? c) {
+    if (c == null) return const [];
+    final ext = c['ext'];
+    if (ext is! List) return const [];
+    return ext.map((e) => e.toString()).where((e) => e.isNotEmpty).toList();
+  }
+
+  Widget _buildBenefitList(List<String> items) {
+    // 左右两栏独立排版：奇偶下标分列，两栏各自自上而下堆叠（masonry）。
+    // 原 Wrap 按行流式排布，每行高度取两侧最大值，左侧文案换行变高会把右侧
+    // 下一行的项一起顶下去（一边换行影响另一边）。拆成两个独立 Column 后，
+    // 任意一侧文案偏长换行只撑高所在栏，不影响另一栏各项位置与间距；
+    // 两栏宽度用 Expanded 均分，保证与卡片同宽对齐。
+    final left = <Widget>[];
+    final right = <Widget>[];
+    for (var i = 0; i < items.length; i++) {
+      (i.isEven ? left : right).add(_buildBenefitItem(items[i]));
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: left),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: right),
+        ),
+      ],
+    );
+  }
+
+  /// 单条权益：勾选图标 + 文案（文案在所在栏内自然换行接续显示，仅撑高本栏）
+  Widget _buildBenefitItem(String text) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.only(top: 1),
+            child: Icon(Icons.check_circle, size: 13, color: AppColors.primary),
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Text(
+              text,
+              style: const TextStyle(fontSize: 12, height: 1.35, color: AppColors.textSub),
+            ),
           ),
         ],
       ),
@@ -749,6 +916,8 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
       child: Column(
         children: [
           Text(num,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                   fontSize: 16, fontWeight: FontWeight.bold, color: AppColors.textMain)),
           const SizedBox(height: 3),
@@ -758,78 +927,28 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
     );
   }
 
-  /// 吸底订购栏：按钮 + 协议勾选
+  /// 吸底订购栏：按钮文案/可用态由选中卡订购态决定 + 协议勾选
   Widget _buildOrderBar() {
-    final gift = _gifts.isNotEmpty ? _gifts[_activeIndex] : null;
-    final mode = _orderMode(gift);
+    final card = _cards.isNotEmpty ? _cards[_activeIndex] : null;
+    final mode = _orderMode(card);
     return Container(
       color: Colors.white,
       child: SafeArea(
         top: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 10, 20, 10),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: double.infinity,
-                child: PrimaryButton(
-                  text: mode['text'] as String,
-                  onTap: mode['disabled'] == true ? null : _handlePay,
-                ),
-              ),
-              const SizedBox(height: 8),
-              GestureDetector(
-                onTap: () => setState(() => _agreed = !_agreed),
-                behavior: HitTestBehavior.opaque,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      _agreed ? Icons.check_circle : Icons.radio_button_unchecked,
-                      size: 14,
-                      color: _agreed ? AppColors.primary : AppColors.textWeak,
-                    ),
-                    const SizedBox(width: 4),
-                    const Text('阅读并同意',
-                        style: TextStyle(fontSize: 11, color: AppColors.textWeak)),
-                    GestureDetector(
-                      onTap: _openNotes,
-                      child: const Text('《QianClouds服务说明》',
-                          style: TextStyle(fontSize: 11, color: AppColors.primary)),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+          child: SizedBox(
+            width: double.infinity,
+            child: PrimaryButton(
+              text: mode.text,
+              // 无需订购/当前订阅/免费卡：置灰且不可点击
+              enabled: mode.enabled,
+              onTap: mode.enabled ? _handleOrder : null,
+            ),
           ),
         ),
       ),
     );
   }
-}
 
-/// 云盘限制对照表单元格
-class _LimitCell extends StatelessWidget {
-  const _LimitCell(this.text, {this.header = false});
-
-  final String text;
-  final bool header;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-      child: Text(
-        text,
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          fontSize: 10.5,
-          height: 1.4,
-          fontWeight: header ? FontWeight.w600 : FontWeight.normal,
-          color: header ? AppColors.textMain : AppColors.textSub,
-        ),
-      ),
-    );
-  }
 }

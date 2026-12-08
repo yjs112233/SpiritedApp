@@ -42,10 +42,13 @@ class TransferApi {
   /// 获取传输任务列表
   /// 查询接口带 uuid 跳过网关幂等：空 body 的 POST X-IDE 恒为 md5(""),
   /// 1 秒内重复请求会被网关拒 code 100 静默失败
+  /// 不走全局黑色遮罩：本页由 ShellPage 的 IndexedStack 在启动时即后台预建，
+  /// 屏幕外请求弹全局遮罩会盖住用户所在的云存储页且慢请求可持续挂到超时；
+  /// 列表页已有内联骨架 _loading，silent 仅控制失败时是否 toast。
   static Future<List<dynamic>> getTransferList({bool silent = false}) async {
     final result = await _req.postJson('/task/transfer/list', {
       'uuid': Formatters.getUuid(),
-    }, showLoading: !silent ? true : false, silent: false);
+    }, showLoading: false, silent: silent);
     if (result.data is List) return result.data;
     // 轮询/静默失败（code 100 等）返回空列表，由调用方按缓存兜底
     return [];
@@ -138,10 +141,12 @@ class TransferApi {
   }
 
   /// 同步任务列表（带 uuid 跳过网关幂等）
+  /// 同 getTransferList：不走全局黑色遮罩（IndexedStack 启动即后台预建，屏幕外弹遮罩
+  /// 会盖住云存储页），列表页自带内联骨架，silent 仅控制失败 toast。
   static Future<List<dynamic>> getSyncList({bool silent = false}) async {
     final result = await _req.postJson('/task/sync/list', {
       'uuid': Formatters.getUuid(),
-    }, showLoading: !silent ? true : false, silent: false);
+    }, showLoading: false, silent: silent);
     if (result.data is List) return result.data;
     return [];
   }
