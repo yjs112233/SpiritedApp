@@ -8,7 +8,6 @@
 library;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:tobias/tobias.dart';
 
 import '../../api/order_api.dart';
@@ -208,10 +207,8 @@ class _OrderPayPageState extends State<OrderPayPage> {
           _buildMethodCard(),
           const SizedBox(height: 12),
           _buildPriceCard(),
-          const SizedBox(height: 12),
-          _buildMetaCard(),
           const SizedBox(height: 16),
-          // 协议勾选：订单信息下方的独立区块
+          // 协议勾选：费用明细下方的独立区块
           _buildAgreement(),
         ],
       ),
@@ -224,69 +221,6 @@ class _OrderPayPageState extends State<OrderPayPage> {
     return Text(
       text,
       style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: kTabInk),
-    );
-  }
-
-  Future<void> _copyOrderId() async {
-    if (_orderId.isEmpty) return;
-    await Clipboard.setData(ClipboardData(text: _orderId));
-    Toast.show('订单编号已复制');
-  }
-
-  /// 订单信息：编号（可复制）+ 创建时间
-  Widget _buildMetaCard() {
-    final createTime = _s(_o['createTime']);
-    return TabCard(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _cardTitle('订单信息'),
-          const SizedBox(height: 12),
-          _kvRow(
-            '订单编号',
-            _orderId.isEmpty ? '-' : _orderId,
-            trailing: _orderId.isEmpty
-                ? null
-                : InkWell(
-                    onTap: _copyOrderId,
-                    borderRadius: BorderRadius.circular(8),
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      child: Text('复制',
-                          style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.primary)),
-                    ),
-                  ),
-          ),
-          const SizedBox(height: 10),
-          _kvRow('创建时间', createTime.isEmpty ? '-' : createTime),
-        ],
-      ),
-    );
-  }
-
-  Widget _kvRow(String label, String value, {Widget? trailing}) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: 72,
-          child: Text(label, style: const TextStyle(fontSize: 13, color: AppColors.textWeak)),
-        ),
-        Expanded(
-          child: Text(
-            value,
-            style: const TextStyle(fontSize: 13, height: 1.35, color: AppColors.textSub),
-          ),
-        ),
-        if (trailing != null) ...[
-          const SizedBox(width: 6),
-          trailing,
-        ],
-      ],
     );
   }
 
@@ -555,7 +489,7 @@ class _OrderPayPageState extends State<OrderPayPage> {
     );
   }
 
-  /// 协议勾选（订单信息下的独立区块；未勾选点支付时弹便捷确认弹窗）
+  /// 协议勾选（费用明细下的独立区块；未勾选点支付时弹便捷确认弹窗）
   Widget _buildAgreement() {
     return GestureDetector(
       onTap: _paying ? null : () => setState(() => _agreed = !_agreed),

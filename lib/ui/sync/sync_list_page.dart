@@ -427,133 +427,18 @@ class _SyncListPageState extends State<SyncListPage>
     setState(() => task['expanded'] = !(task['expanded'] == true));
   }
 
-  // ===================== 同步日志弹窗 =====================
+  // ===================== 同步日志面板 =====================
 
-  Future<void> _openSyncLog(Map<String, dynamic> task) async {
-    var page = 1;
-    var pages = 1;
-    final items = <Map<String, dynamic>>[];
-
-    Future<void> loadPage(int p) async {
-      final res = await TransferApi.getSyncLog(task['id'], p);
-      final map = res is Map ? res : {};
-      final logs = (map['logs'] as List?) ?? [];
-      final total = ((map['total'] ?? 0) as num).toInt();
-      page = p;
-      pages = total == 0 ? 1 : (total / 10).ceil();
-      items
-        ..clear()
-        ..addAll(logs.map((l) => l is Map ? Map<String, dynamic>.from(l) : {}));
-    }
-
-    // 首页数据在弹窗外加载：避免在 StatefulBuilder.build 中触发 setState（会报错）
-    LoadingManager.show('加载中...');
-    try {
-      await loadPage(1);
-    } catch (e) {
-      LoadingManager.hide();
-      Toast.show(e is ApiException ? e.message : '加载失败');
-      return;
-    }
-    LoadingManager.hide();
-    if (!mounted) return;
-
-    var logLoading = false;
-    await showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialog) {
-          Future<void> refresh(int p) async {
-            setDialog(() => logLoading = true);
-            try {
-              await loadPage(p);
-            } catch (e) {
-              Toast.show(e is ApiException ? e.message : '加载失败');
-            }
-            if (!ctx.mounted) return;
-            setDialog(() => logLoading = false);
-          }
-
-          return AlertDialog(
-            title: Text(task['name']?.toString() ?? '同步日志',
-                style: const TextStyle(fontSize: 16)),
-            content: SizedBox(
-              width: double.maxFinite,
-              child: logLoading
-                  ? const Center(
-                      child: Padding(
-                        padding: EdgeInsets.all(20),
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: AppColors.primary),
-                      ),
-                    )
-                  : items.isEmpty
-                      ? const Text('暂无日志', style: TextStyle(fontSize: 13, color: AppColors.textWeak))
-                      : ListView.separated(
-                          shrinkWrap: true,
-                          itemCount: items.length,
-                          separatorBuilder: (_, __) =>
-                              Divider(height: 1, color: AppColors.border.withValues(alpha:0.5)),
-                          itemBuilder: (_, i) {
-                            final log = items[i];
-                            // 对齐 Web SyncList 同步日志表：新增(绿)/删除(红)/更新(橙) 计数
-                            final addCount = ((log['addCount'] ?? 0) as num).toInt();
-                            final deleteCount = ((log['deleteCount'] ?? 0) as num).toInt();
-                            final updateCount = ((log['updateCount'] ?? 0) as num).toInt();
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '${log['startTime'] ?? ''} ~ ${log['endTime'] ?? ''}',
-                                    style: const TextStyle(fontSize: 11, color: AppColors.textWeak),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Row(
-                                    children: [
-                                      Text('新增 +$addCount',
-                                          style: const TextStyle(
-                                              fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.success)),
-                                      const SizedBox(width: 14),
-                                      Text('删除 -$deleteCount',
-                                          style: const TextStyle(
-                                              fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.danger)),
-                                      const SizedBox(width: 14),
-                                      Text('更新 $updateCount',
-                                          style: const TextStyle(
-                                              fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.warning)),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: page > 1 ? () => refresh(page - 1) : null,
-                child: Text('上一页', style: TextStyle(fontSize: 13, color: page > 1 ? AppColors.primary : AppColors.border)),
-              ),
-              Text('$page/$pages',
-                  style: const TextStyle(fontSize: 12, color: AppColors.textWeak)),
-              TextButton(
-                onPressed: page < pages ? () => refresh(page + 1) : null,
-                child: Text('下一页', style: TextStyle(fontSize: 13, color: page < pages ? AppColors.primary : AppColors.border)),
-              ),
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('关闭', style: TextStyle(fontSize: 13, color: AppColors.textWeak)),
-              ),
-            ],
-          );
-        },
-      ),
+  Future<void> _openSyncLog(Map<String, dynamic> task) {
+    return showAppSheet<void>(
+      context,
+      title: '同步日志',
+      subtitle: task['name']?.toString(),
+      builder: (_) => _SyncLogSheet(taskId: task['id']),
     );
   }
 
-  // ===================== 定时设置弹窗 =====================
+  // ===================== 定时设置面板 =====================
 
   Future<void> _openTimerSetting(Map<String, dynamic> task) async {
     LoadingManager.show('加载中...');
@@ -569,69 +454,23 @@ class _SyncListPageState extends State<SyncListPage>
       Toast.show(e is ApiException ? e.message : '加载失败');
       return;
     }
-
-    // 后端模型 → 组件模型
-    final plans = backendPlans
-        .map((p) => {
-              'type': p['planType'] ?? 'day',
-              'num': p['num'] ?? 1,
-              'time': p['time'] ?? '08:00',
-            })
-        .toList();
-
     if (!mounted) return;
-    var saving = false;
-    await showDialog(
-      context: context,
-      barrierDismissible: !saving,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialog) {
-          return AlertDialog(
-            title: const Text('定时设置', style: TextStyle(fontSize: 16)),
-            content: SizedBox(
-              width: double.maxFinite,
-              child: TimerPlans(
-                key: ValueKey('timer_${task['id']}_${backendPlans.length}'),
-                initialPlans: plans,
-                max: 2,
-                onChanged: (p) => backendPlans = p,
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('取消', style: TextStyle(color: AppColors.textWeak)),
-              ),
-              TextButton(
-                onPressed: saving
-                    ? null
-                    : () async {
-                        if (hasDuplicatePlans(backendPlans)) {
-                          Toast.show('存在相同的定时计划，请修改');
-                          return;
-                        }
-                        setDialog(() => saving = true);
-                        try {
-                          // 任务已存在恒按计划态保存（showExecuteNow=false）
-                          await TransferApi.updateSyncTimer(task['id'], {
-                            'type': 'Plan',
-                            'timezone': Formatters.getTimezone(),
-                            'plans': backendPlans,
-                          });
-                          await _sleep(1000);
-                          await _flushSyncTask(task['id']);
-                          if (ctx.mounted) Navigator.pop(ctx);
-                          Toast.show('已保存');
-                        } catch (e) {
-                          setDialog(() => saving = false);
-                          Toast.show(e is ApiException ? e.message : '保存失败');
-                        }
-                      },
-                child: Text(saving ? '保存中...' : '保存',
-                    style: const TextStyle(color: AppColors.primary)),
-              ),
-            ],
-          );
+
+    await showAppSheet<void>(
+      context,
+      title: '定时设置',
+      subtitle: task['name']?.toString(),
+      builder: (_) => _TimerSheet(
+        initialPlans: backendPlans,
+        onSave: (plans) async {
+          // 任务已存在恒按计划态保存（showExecuteNow=false）
+          await TransferApi.updateSyncTimer(task['id'], {
+            'type': 'Plan',
+            'timezone': Formatters.getTimezone(),
+            'plans': plans,
+          });
+          await _sleep(1000);
+          await _flushSyncTask(task['id']);
         },
       ),
     );
@@ -898,5 +737,338 @@ class _SyncListPageState extends State<SyncListPage>
 
   Widget _actionChip(String label, IconData icon, Color color, VoidCallback onTap) {
     return TabActionButton(label: label, icon: icon, color: color, onTap: onTap);
+  }
+}
+
+// ============================================================================
+// 同步日志面板
+// ============================================================================
+
+/// 同步日志：分页列表（10 条/页），每条为执行时间段 + 新增 / 删除 / 更新计数
+class _SyncLogSheet extends StatefulWidget {
+  const _SyncLogSheet({required this.taskId});
+
+  final dynamic taskId;
+
+  @override
+  State<_SyncLogSheet> createState() => _SyncLogSheetState();
+}
+
+class _SyncLogSheetState extends State<_SyncLogSheet> {
+  static const _pageSize = 10;
+
+  final List<Map<String, dynamic>> _items = [];
+  int _page = 1;
+  int _pages = 1;
+  int _total = 0;
+  bool _loading = true;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load(1);
+  }
+
+  Future<void> _load(int p) async {
+    setState(() {
+      _loading = true;
+      _failed = false;
+    });
+    try {
+      final res = await TransferApi.getSyncLog(widget.taskId, p);
+      if (!mounted) return;
+      final map = res is Map ? res : {};
+      final logs = (map['logs'] as List?) ?? [];
+      final total = ((map['total'] ?? 0) as num).toInt();
+      setState(() {
+        _items
+          ..clear()
+          ..addAll(logs.map((l) => l is Map ? Map<String, dynamic>.from(l) : <String, dynamic>{}));
+        _page = p;
+        _total = total;
+        _pages = total == 0 ? 1 : (total / _pageSize).ceil();
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _failed = true;
+      });
+    }
+  }
+
+  static int _count(dynamic v) => v is num ? v.toInt() : int.tryParse('${v ?? ''}') ?? 0;
+
+  /// 时间段：同一天时结束时间只显示时分秒
+  static (String, String) _range(Map<String, dynamic> log) {
+    final start = log['startTime']?.toString() ?? '';
+    var end = log['endTime']?.toString() ?? '';
+    if (start.length >= 19 && end.length >= 19 && start.substring(0, 10) == end.substring(0, 10)) {
+      end = end.substring(11);
+    }
+    return (start, end);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // 首次加载 / 失败 / 空：居中的占位，保持面板有稳定高度
+    if (_items.isEmpty) {
+      return SizedBox(
+        height: 200,
+        child: Center(
+          child: _loading
+              ? const SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: CircularProgressIndicator(strokeWidth: 2.4, color: AppColors.primary),
+                )
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(_failed ? Icons.cloud_off_rounded : Icons.history_toggle_off_rounded,
+                        size: 34, color: AppColors.btnDisabled),
+                    const SizedBox(height: 10),
+                    Text(_failed ? '日志加载失败' : '暂无同步日志',
+                        style: const TextStyle(
+                            fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.textSub)),
+                    const SizedBox(height: 4),
+                    if (_failed)
+                      TextButton(onPressed: () => _load(_page), child: const Text('重试'))
+                    else
+                      const Text('任务执行后会在这里留下记录',
+                          style: TextStyle(fontSize: 12, color: AppColors.textWeak)),
+                  ],
+                ),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // 翻页加载中：列表半透明，避免面板高度跳动
+        AnimatedOpacity(
+          opacity: _loading ? 0.4 : 1,
+          duration: const Duration(milliseconds: 150),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < _items.length; i++) ...[
+                if (i > 0) const Divider(height: 1, color: AppColors.border),
+                _buildItem(_items[i]),
+              ],
+            ],
+          ),
+        ),
+        if (_failed)
+          const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: Text('加载失败，请重试',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: AppColors.danger)),
+          ),
+        if (_pages > 1) ...[
+          const SizedBox(height: 12),
+          _buildPager(),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildItem(Map<String, dynamic> log) {
+    final (start, end) = _range(log);
+    final add = _count(log['addCount']);
+    final del = _count(log['deleteCount']);
+    final upd = _count(log['updateCount']);
+    final changed = add + del + upd > 0;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 32,
+            height: 32,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: changed ? AppColors.primaryLight : AppColors.fill,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(
+              changed ? Icons.sync_alt_rounded : Icons.check_rounded,
+              size: 17,
+              color: changed ? AppColors.primary : AppColors.textWeak,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text.rich(
+                  TextSpan(
+                    text: start.isEmpty ? '-' : start,
+                    children: [
+                      if (end.isNotEmpty)
+                        TextSpan(
+                          text: '  →  $end',
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w400, color: AppColors.textWeak),
+                        ),
+                    ],
+                  ),
+                  style: AppText.num(14, color: AppColors.textMain, weight: FontWeight.w600),
+                ),
+                const SizedBox(height: 6),
+                if (!changed)
+                  const Text('文件无变化', style: TextStyle(fontSize: 12, color: AppColors.textWeak))
+                else
+                  Wrap(
+                    spacing: 14,
+                    runSpacing: 4,
+                    children: [
+                      _countChip(Icons.add_circle_outline_rounded, '新增', add, AppColors.success),
+                      _countChip(Icons.change_circle_outlined, '更新', upd, AppColors.warning),
+                      _countChip(Icons.remove_circle_outline_rounded, '删除', del, AppColors.danger),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 计数：为 0 时置灰，只有发生变化的项才上色
+  Widget _countChip(IconData icon, String label, int n, Color color) {
+    final c = n > 0 ? color : AppColors.textWeak;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 14, color: c),
+        const SizedBox(width: 3),
+        Text(label, style: TextStyle(fontSize: 12, color: c)),
+        const SizedBox(width: 3),
+        Text('$n', style: AppText.num(13, color: c, weight: FontWeight.w700)),
+      ],
+    );
+  }
+
+  Widget _buildPager() {
+    Widget btn(IconData icon, String tip, bool enabled, VoidCallback onTap) {
+      return IconButton(
+        onPressed: enabled && !_loading ? onTap : null,
+        tooltip: tip,
+        style: IconButton.styleFrom(
+          backgroundColor: AppColors.fill,
+          disabledBackgroundColor: AppColors.fill.withValues(alpha: 0.5),
+          foregroundColor: AppColors.ink,
+          disabledForegroundColor: AppColors.btnDisabled,
+        ),
+        icon: Icon(icon, size: 20),
+      );
+    }
+
+    return Row(
+      children: [
+        Expanded(
+          child: Text('共 $_total 条',
+              style: const TextStyle(fontSize: 12, color: AppColors.textWeak)),
+        ),
+        btn(Icons.chevron_left_rounded, '上一页', _page > 1, () => _load(_page - 1)),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Text('$_page / $_pages',
+              style: AppText.num(14, color: AppColors.textSub)),
+        ),
+        btn(Icons.chevron_right_rounded, '下一页', _page < _pages, () => _load(_page + 1)),
+      ],
+    );
+  }
+}
+
+// ============================================================================
+// 定时设置面板
+// ============================================================================
+
+class _TimerSheet extends StatefulWidget {
+  const _TimerSheet({required this.initialPlans, required this.onSave});
+
+  /// 后端模型 [{planType, num?, time}]
+  final List<Map<String, dynamic>> initialPlans;
+
+  /// 保存（抛异常表示失败）
+  final Future<void> Function(List<Map<String, dynamic>> plans) onSave;
+
+  @override
+  State<_TimerSheet> createState() => _TimerSheetState();
+}
+
+class _TimerSheetState extends State<_TimerSheet> {
+  late List<Map<String, dynamic>> _plans = widget.initialPlans;
+  bool _saving = false;
+
+  Future<void> _save() async {
+    if (hasDuplicatePlans(_plans)) {
+      Toast.show('存在相同的定时计划，请修改');
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      await widget.onSave(_plans);
+      if (!mounted) return;
+      Navigator.pop(context);
+      Toast.show('已保存');
+    } catch (e) {
+      if (mounted) setState(() => _saving = false);
+      Toast.show(e is ApiException ? e.message : '保存失败');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // 保存中禁止继续编辑
+        IgnorePointer(
+          ignoring: _saving,
+          child: TimerPlans(
+            initialPlans: widget.initialPlans,
+            max: 2,
+            onChanged: (p) => _plans = p,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.only(top: 1),
+              child: Icon(Icons.info_outline_rounded, size: 14, color: AppColors.textWeak),
+            ),
+            const SizedBox(width: 5),
+            Expanded(
+              child: Text(
+                '按当前时区（${Formatters.getTimezone()}）执行；不设置计划则不会自动同步',
+                style: const TextStyle(fontSize: 12, height: 1.4, color: AppColors.textWeak),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        PrimaryButton(
+          text: _saving ? '保存中...' : '保存',
+          loading: _saving,
+          onTap: _save,
+        ),
+      ],
+    );
   }
 }
