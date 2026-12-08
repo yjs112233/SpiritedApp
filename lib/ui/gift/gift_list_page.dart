@@ -17,6 +17,7 @@ import '../../api/order_api.dart';
 import '../../core/http_client.dart';
 import '../../core/store.dart';
 import '../../theme.dart';
+import '../../widgets/tab_kit.dart';
 import '../../utils/formatters.dart';
 import '../order/order_pay_page.dart';
 
@@ -550,7 +551,7 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
     return Column(
       children: [
         SizedBox(
-          height: 232,
+          height: 276,
           child: PageView.builder(
             controller: _pageController,
             itemCount: _cards.length,
@@ -591,6 +592,9 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
     );
   }
 
+  /// 套餐卡片（对齐 Tab 页设计语言）：
+  /// 头部图标 + 名称/副标题 + 角标；中部配额大字；底部两枚信息格 + 价格与限时促销。
+  /// 选中态：主题色描边 + 彩色投影；非选中：轻微缩小，突出当前卡。
   Widget _buildCard(Map<String, dynamic> card, {required bool active}) {
     final color = _cardColor(card);
     final current = _isCurrent(card);
@@ -604,161 +608,227 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
     final showNewUserPromo = _seqOf(card) == 'b' && _newUserWindowActive;
     final endRemain = _endRemainMs(card);
 
-    return Container(
-      margin: EdgeInsets.fromLTRB(6, active ? 2 : 8, 6, active ? 2 : 8),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: active ? color : AppColors.border,
-          width: active ? 1.6 : 1,
+    return AnimatedScale(
+      scale: active ? 1 : 0.94,
+      duration: const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 240),
+        margin: const EdgeInsets.fromLTRB(6, 4, 6, 8),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(
+            color: active ? color.withValues(alpha: 0.55) : AppColors.border,
+            width: active ? 1.5 : 1,
+          ),
+          boxShadow: active
+              ? [
+                  BoxShadow(
+                    color: color.withValues(alpha: 0.20),
+                    blurRadius: 22,
+                    offset: const Offset(0, 8),
+                  ),
+                ]
+              : kTabSoftShadow,
         ),
-        boxShadow: active
-            ? [BoxShadow(color: color.withValues(alpha: 0.16), blurRadius: 14, offset: const Offset(0, 5))]
-            : null,
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Stack(
-        children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // 主题色顶部彩条（配置色驱动）
-              Container(height: 5, color: color),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+        clipBehavior: Clip.antiAlias,
+        child: Stack(
+          children: [
+            // 右上角主题色弱光斑，只做点缀
+            Positioned(
+              right: -36,
+              top: -44,
+              child: Container(
+                width: 130,
+                height: 130,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: color.withValues(alpha: 0.10),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // 头部：图标底座 + 名称 + 角标
+                  Row(
                     children: [
-                      Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.textMain),
+                      Container(
+                        width: 36,
+                        height: 36,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: color.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Icon(Icons.workspace_premium_rounded, size: 19, color: color),
                       ),
-                      if (subtitle.isNotEmpty) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          subtitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 11, color: AppColors.textWeak),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                                color: kTabInk,
+                              ),
+                            ),
+                            if (subtitle.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                subtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 11.5, color: AppColors.textWeak),
+                              ),
+                            ],
+                          ],
                         ),
-                      ],
-                      const SizedBox(height: 8),
-                      // 配额：b 卡份数控件（− 1TB ×N +），其余静态值
-                      if (stepperVisible)
-                        _buildSizeStepper(card, color)
-                      else
-                        Text(
-                          _sizeOf(card),
-                          style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: color),
-                        ),
-                      const SizedBox(height: 8),
-                      const Divider(height: 1, color: AppColors.border),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _buildMeta('有效期', _timeOf(card)),
-                          ),
-                          Container(width: 1, height: 22, color: AppColors.border),
-                          Expanded(
-                            child: _buildMeta('最高速度', speed.isEmpty ? '-' : '$speed/s'),
-                          ),
-                        ],
                       ),
-                      const Spacer(),
-                      _buildPriceLine(card, multiBuy: multiBuy, upgrade: upgrade),
-                      if (showNewUserPromo || endRemain > 0) ...[
-                        const SizedBox(height: 4),
-                        _buildPromoBar(
-                          showNewUserPromo && _newUserDeadline != null
-                              ? _newUserDeadline! - _nowMs
-                              : endRemain,
-                        ),
+                      if (badge.isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        _buildBadge(badge, color, solid: current),
                       ],
                     ],
                   ),
-                ),
-              ),
-            ],
-          ),
-          if (badge.isNotEmpty)
-            Positioned(
-              right: 0,
-              top: 5,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                decoration: BoxDecoration(
-                  color: color,
-                  borderRadius: const BorderRadius.only(
-                    bottomLeft: Radius.circular(10),
-                    bottomRight: Radius.circular(10),
+                  const SizedBox(height: 16),
+                  // 配额：b 卡为份数步进，其余为静态大字
+                  const Text('传输配额', style: AppText.overline),
+                  const SizedBox(height: 4),
+                  if (stepperVisible)
+                    _buildSizeStepper(card, color)
+                  else
+                    Text(
+                      _sizeOf(card),
+                      style: TextStyle(
+                        fontSize: 30,
+                        height: 1.1,
+                        fontWeight: FontWeight.w800,
+                        color: color,
+                      ),
+                    ),
+                  const SizedBox(height: 14),
+                  // 信息格：有效期 / 最高速度
+                  Row(
+                    children: [
+                      Expanded(child: _buildMeta('有效期', _timeOf(card))),
+                      const SizedBox(width: 8),
+                      Expanded(child: _buildMeta('最高速度', speed.isEmpty ? '-' : '$speed/s')),
+                    ],
                   ),
-                ),
-                child: Text(
-                  badge,
-                  style: const TextStyle(
-                      fontSize: 10, fontWeight: FontWeight.w600, color: Colors.white),
-                ),
+                  const Spacer(),
+                  _buildPriceLine(card, multiBuy: multiBuy, upgrade: upgrade),
+                  if (showNewUserPromo || endRemain > 0) ...[
+                    const SizedBox(height: 8),
+                    _buildPromoBar(
+                      showNewUserPromo && _newUserDeadline != null
+                          ? _newUserDeadline! - _nowMs
+                          : endRemain,
+                    ),
+                  ],
+                ],
               ),
             ),
-          if (active)
-            Positioned(
-              left: 12,
-              top: 8,
-              child: Icon(Icons.check_circle, size: 16, color: color),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 角标：选中（当前订阅）为实心，其余为同色浅底
+  Widget _buildBadge(String text, Color color, {required bool solid}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: solid ? color : color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: solid ? Colors.white : color,
+        ),
+      ),
+    );
+  }
+
+  /// 信息格：浅灰底、标签在上、数值在下
+  Widget _buildMeta(String label, String value) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: AppColors.fill,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: const TextStyle(fontSize: 10.5, color: AppColors.textWeak)),
+          const SizedBox(height: 2),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
+              color: kTabInk,
             ),
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildMeta(String label, String value) {
-    return Column(
-      children: [
-        Text(label, style: const TextStyle(fontSize: 10, color: AppColors.textWeak)),
-        const SizedBox(height: 2),
-        Text(value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textMain)),
-      ],
-    );
-  }
-
-  /// b 卡配额份数步进（− 1TB ×N +），N 与价格区联动
+  /// b 卡配额份数步进（大字「1TB ×N」+ 右侧 ± 圆按钮，N 与价格区联动）
   Widget _buildSizeStepper(Map<String, dynamic> card, Color color) {
     final sizeText = _sizeOf(card);
     return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        _stepBtn(Icons.remove, color, () => _multiStep(-1)),
-        const SizedBox(width: 10),
-        Text(
-          sizeText.isEmpty ? '×$_multiNum' : '$sizeText ×$_multiNum',
-          style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: color),
+        Flexible(
+          child: Text(
+            sizeText.isEmpty ? '×$_multiNum' : '$sizeText ×$_multiNum',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 30,
+              height: 1.1,
+              fontWeight: FontWeight.w800,
+              color: color,
+            ),
+          ),
         ),
-        const SizedBox(width: 10),
-        _stepBtn(Icons.add, color, () => _multiStep(1)),
+        const SizedBox(width: 8),
+        _stepBtn(Icons.remove_rounded, color, () => _multiStep(-1)),
+        const SizedBox(width: 8),
+        _stepBtn(Icons.add_rounded, color, () => _multiStep(1)),
       ],
     );
   }
 
+  /// 步进按钮：30 圆形，浅色底，命中区域完整
   Widget _stepBtn(IconData icon, Color color, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 22,
-        height: 22,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          border: Border.all(color: color.withValues(alpha: 0.7)),
+    return Material(
+      color: color.withValues(alpha: 0.12),
+      shape: const CircleBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: SizedBox(
+          width: 30,
+          height: 30,
+          child: Icon(icon, size: 16, color: color),
         ),
-        child: Icon(icon, size: 14, color: color),
       ),
     );
   }
@@ -807,17 +877,32 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
     );
   }
 
+  /// 限时促销条：红色浅底胶囊，左对齐（与价格同一视线）
   Widget _buildPromoBar(int remainMs) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        const Icon(Icons.timer_outlined, size: 12, color: AppColors.danger),
-        const SizedBox(width: 3),
-        Text(
-          '剩余 ${_fmtRemain(remainMs)}',
-          style: const TextStyle(fontSize: 10.5, color: AppColors.danger, fontWeight: FontWeight.w600),
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+        decoration: BoxDecoration(
+          color: AppColors.danger.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(20),
         ),
-      ],
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.timer_outlined, size: 12, color: AppColors.danger),
+            const SizedBox(width: 4),
+            Text(
+              '限时优惠 剩余 ${_fmtRemain(remainMs)}',
+              style: const TextStyle(
+                fontSize: 11,
+                color: AppColors.danger,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -829,23 +914,26 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(kTabCardRadius),
+        boxShadow: kTabSoftShadow,
       ),
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          const Text('本套餐权益',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: kTabInk)),
+          const SizedBox(height: 12),
           Row(
             children: [
               _buildValueItem(_sizeOf(selected), '传输配额'),
+              const SizedBox(width: 8),
               _buildValueItem('${_speedOf(selected)}/s', '最高速度'),
+              const SizedBox(width: 8),
               _buildValueItem(_timeOf(selected), '有效期'),
             ],
           ),
-          const Divider(height: 24, color: AppColors.border),
-          const Text('本套餐权益',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textMain)),
-          const SizedBox(height: 8),
+          const SizedBox(height: 14),
           if (benefits.isEmpty)
             const Text('暂无权益说明',
                 style: TextStyle(fontSize: 12, color: AppColors.textWeak))
@@ -913,16 +1001,23 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
 
   Widget _buildValueItem(String num, String label) {
     return Expanded(
-      child: Column(
-        children: [
-          Text(num,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                  fontSize: 16, fontWeight: FontWeight.bold, color: AppColors.textMain)),
-          const SizedBox(height: 3),
-          Text(label, style: const TextStyle(fontSize: 11, color: AppColors.textWeak)),
-        ],
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(
+          color: AppColors.fill,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Column(
+          children: [
+            Text(num,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    fontSize: 15, fontWeight: FontWeight.w800, color: kTabInk)),
+            const SizedBox(height: 3),
+            Text(label, style: const TextStyle(fontSize: 11, color: AppColors.textWeak)),
+          ],
+        ),
       ),
     );
   }

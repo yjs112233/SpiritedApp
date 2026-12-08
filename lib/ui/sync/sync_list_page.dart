@@ -687,15 +687,12 @@ class _SyncListPageState extends State<SyncListPage>
                                 physics: const AlwaysScrollableScrollPhysics(
                                   parent: BouncingScrollPhysics(),
                                 ),
-                                padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
-                                itemCount: _list.length + 1,
-                                itemBuilder: (_, i) {
-                                  if (i == 0) return _buildSummaryCard();
-                                  return Padding(
-                                    padding: const EdgeInsets.only(bottom: 12),
-                                    child: _buildTaskCard(_list[i - 1]),
-                                  );
-                                },
+                                padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+                                itemCount: _list.length,
+                                itemBuilder: (_, i) => Padding(
+                                  padding: const EdgeInsets.only(bottom: 12),
+                                  child: _buildTaskCard(_list[i]),
+                                ),
                               ),
                             ),
                 ),
@@ -714,95 +711,6 @@ class _SyncListPageState extends State<SyncListPage>
     if (_loading || _list.isEmpty) return '自动化文件同步';
     final running = _countWhere((t) => t['isRunning'] == true);
     return running > 0 ? '$running 个任务正在同步' : '共 ${_list.length} 个同步任务';
-  }
-
-  /// 概览卡：同步中数量 + 同步中任务平均进度 + 待执行 / 已完成计数
-  Widget _buildSummaryCard() {
-    final running = _countWhere((t) => t['isRunning'] == true);
-    final ready = _countWhere((t) => t['status']?.toString() == 'relax');
-    final done = _countWhere((t) => t['status']?.toString() == 'complate');
-
-    final avgPercent = running == 0
-        ? 0.0
-        : _list
-                .where((t) => t['isRunning'] == true)
-                .map((t) => (t['percent'] as num?)?.toDouble() ?? 0.0)
-                .fold<double>(0.0, (a, b) => a + b) /
-            running;
-
-    return TabSummaryCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Text(
-                '同步概览',
-                style: TextStyle(fontSize: 13, color: Colors.white.withValues(alpha: 0.85)),
-              ),
-              const Spacer(),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.18),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.sync_rounded, size: 13, color: Colors.white),
-                    const SizedBox(width: 4),
-                    Text(
-                      '共 ${_list.length} 个任务',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: [
-              Text(
-                '$running',
-                style: AppText.num(36, color: Colors.white, weight: FontWeight.w800, height: 1.1),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                '项同步中',
-                style: TextStyle(fontSize: 14, color: Colors.white.withValues(alpha: 0.85)),
-              ),
-            ],
-          ),
-          if (running > 0) ...[
-            const SizedBox(height: 16),
-            TabProgressBar(
-              value: avgPercent / 100,
-              height: 8,
-              colors: const [Colors.white, Colors.white],
-              track: Colors.white.withValues(alpha: 0.22),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              '平均进度 ${avgPercent.toStringAsFixed(1)}%',
-              style: TextStyle(fontSize: 12, color: Colors.white.withValues(alpha: 0.85)),
-            ),
-          ],
-          const SizedBox(height: 14),
-          Text(
-            '待执行 $ready    已完成 $done',
-            style: TextStyle(fontSize: 12, color: Colors.white.withValues(alpha: 0.85)),
-          ),
-        ],
-      ),
-    );
   }
 
   Widget _buildTaskCard(Map<String, dynamic> task) {
