@@ -19,6 +19,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../config.dart';
 import 'crypto_util.dart';
@@ -402,13 +403,53 @@ class ApiClient {
 
 // ===================== 全局 Loading / Toast =====================
 
+/// 一个待插入/已插入的全局浮层条目。
+///
+/// 页面常在 initState / didChangeDependencies（即构建阶段）里发请求，此时直接
+/// `overlay.insert` 会触发 "setState() called during build" 异常：请求还没发出
+/// 就中断，对应的 hide 永远不会执行，而条目已进入 Overlay —— 遮罩永久残留。
+/// 因此构建阶段内的插入一律推迟到本帧结束后；期间若已被取消则不再插入。
+class _OverlayHandle {
+  _OverlayHandle(this._overlay, this._entry) {
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) => _insert());
+    } else {
+      _insert();
+    }
+  }
+
+  final OverlayState _overlay;
+  final OverlayEntry _entry;
+  bool _inserted = false;
+  bool _cancelled = false;
+
+  void _insert() {
+    if (_cancelled || !_overlay.mounted) return;
+    _overlay.insert(_entry);
+    _inserted = true;
+  }
+
+  /// 移除（尚未插入则取消插入）；可重复调用
+  void remove() {
+    if (_cancelled) return;
+    _cancelled = true;
+    if (!_inserted) return;
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      // 同理：构建阶段内不能直接改 Overlay，推迟到帧末
+      SchedulerBinding.instance.addPostFrameCallback((_) => _entry.remove());
+    } else {
+      _entry.remove();
+    }
+  }
+}
+
 /// 全局 Loading 管理器（对应 wx.showLoading / wx.hideLoading）
 ///
 /// 同一时刻仅一个 loading，新 show 先移除旧遮罩。
 class LoadingManager {
   LoadingManager._();
 
-  static OverlayEntry? _entry;
+  static _OverlayHandle? _handle;
 
   static void show([String title = '加载中...']) {
     hide();
@@ -417,15 +458,15 @@ class LoadingManager {
     // 子组件），会抛空断言。取 NavigatorState.overlay 才是正确入口。
     final overlay = ApiClient.navigatorKey.currentState?.overlay;
     if (overlay == null) return;
-    _entry = OverlayEntry(
-      builder: (_) => _LoadingMask(title: title),
+    _handle = _OverlayHandle(
+      overlay,
+      OverlayEntry(builder: (_) => _LoadingMask(title: title)),
     );
-    overlay.insert(_entry!);
   }
 
   static void hide() {
-    _entry?.remove();
-    _entry = null;
+    _handle?.remove();
+    _handle = null;
   }
 }
 
@@ -487,11 +528,11 @@ class Toast {
     // 必须走 NavigatorState.overlay
     final overlay = ApiClient.navigatorKey.currentState?.overlay;
     if (overlay == null) return;
-    final entry = OverlayEntry(
-      builder: (_) => _ToastWidget(message: msg, seconds: seconds),
+    final handle = _OverlayHandle(
+      overlay,
+      OverlayEntry(builder: (_) => _ToastWidget(message: msg, seconds: seconds)),
     );
-    overlay.insert(entry);
-    Future.delayed(Duration(seconds: seconds), () => entry.remove());
+    Future.delayed(Duration(seconds: seconds), handle.remove);
   }
 }
 

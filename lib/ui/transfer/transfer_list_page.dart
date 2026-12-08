@@ -852,7 +852,7 @@ class _TransferListPageState extends State<TransferListPage>
                       Icon(
                         it['dir'] == true ? Icons.folder : Icons.insert_drive_file_outlined,
                         size: 13,
-                        color: it['dir'] == true ? AppColors.warning : AppColors.textWeak,
+                        color: it['dir'] == true ? AppColors.folder : AppColors.textWeak,
                       ),
                       const SizedBox(width: 5),
                       Expanded(

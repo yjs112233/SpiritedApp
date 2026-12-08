@@ -8,6 +8,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:tobias/tobias.dart';
 
 import '../../api/order_api.dart';
@@ -15,6 +16,7 @@ import '../../core/http_client.dart';
 import '../../theme.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/service_notes.dart';
+import '../../widgets/tab_kit.dart';
 
 class OrderPayPage extends StatefulWidget {
   const OrderPayPage({
@@ -198,18 +200,18 @@ class _OrderPayPageState extends State<OrderPayPage> {
       backgroundColor: AppColors.pageBg,
       appBar: AppBar(title: const Text('订单详情')),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          _buildMetaCard(),
-          const SizedBox(height: 12),
           _buildGiftCard(),
           const SizedBox(height: 12),
           // 订单金额紧跟支付方式，阅读顺序更顺
           _buildMethodCard(),
           const SizedBox(height: 12),
           _buildPriceCard(),
-          const SizedBox(height: 18),
-          // 协议勾选：订单金额下方的独立区块
+          const SizedBox(height: 12),
+          _buildMetaCard(),
+          const SizedBox(height: 16),
+          // 协议勾选：订单信息下方的独立区块
           _buildAgreement(),
         ],
       ),
@@ -217,19 +219,56 @@ class _OrderPayPageState extends State<OrderPayPage> {
     );
   }
 
+  /// 卡片内小节标题
+  Widget _cardTitle(String text) {
+    return Text(
+      text,
+      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: kTabInk),
+    );
+  }
+
+  Future<void> _copyOrderId() async {
+    if (_orderId.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: _orderId));
+    Toast.show('订单编号已复制');
+  }
+
+  /// 订单信息：编号（可复制）+ 创建时间
   Widget _buildMetaCard() {
-    return AppCard(
+    final createTime = _s(_o['createTime']);
+    return TabCard(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _kvRow('订单编号', _orderId.isEmpty ? '-' : _orderId),
-          const SizedBox(height: 8),
-          _kvRow('创建时间', _s(_o['createTime']).isEmpty ? '-' : _s(_o['createTime'])),
+          _cardTitle('订单信息'),
+          const SizedBox(height: 12),
+          _kvRow(
+            '订单编号',
+            _orderId.isEmpty ? '-' : _orderId,
+            trailing: _orderId.isEmpty
+                ? null
+                : InkWell(
+                    onTap: _copyOrderId,
+                    borderRadius: BorderRadius.circular(8),
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      child: Text('复制',
+                          style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.primary)),
+                    ),
+                  ),
+          ),
+          const SizedBox(height: 10),
+          _kvRow('创建时间', createTime.isEmpty ? '-' : createTime),
         ],
       ),
     );
   }
 
-  Widget _kvRow(String label, String value) {
+  Widget _kvRow(String label, String value, {Widget? trailing}) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -240,47 +279,75 @@ class _OrderPayPageState extends State<OrderPayPage> {
         Expanded(
           child: Text(
             value,
-            style: const TextStyle(fontSize: 13, color: AppColors.textSub),
+            style: const TextStyle(fontSize: 13, height: 1.35, color: AppColors.textSub),
           ),
         ),
+        if (trailing != null) ...[
+          const SizedBox(width: 6),
+          trailing,
+        ],
       ],
     );
   }
 
+  /// 套餐卡：图标底座 + 名称 + 待支付状态；下方两枚信息格
   Widget _buildGiftCard() {
-    return AppCard(
+    return TabCard(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              const Icon(Icons.card_membership, size: 20, color: AppColors.primary),
-              const SizedBox(width: 8),
+              Container(
+                width: 40,
+                height: 40,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: AppColors.primaryLight,
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: const Icon(Icons.workspace_premium_rounded,
+                    size: 21, color: AppColors.primary),
+              ),
+              const SizedBox(width: 12),
               Expanded(
-                child: Text(
-                  _giftName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppText.title,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _giftName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 16, fontWeight: FontWeight.w700, color: kTabInk),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      widget.isUpgrade ? '套餐升级' : '套餐订阅',
+                      style: const TextStyle(fontSize: 12, color: AppColors.textWeak),
+                    ),
+                  ],
                 ),
               ),
+              const SizedBox(width: 8),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                 decoration: BoxDecoration(
                   color: AppColors.warningSoft,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(20),
                 ),
                 child: const Text('待支付',
                     style: TextStyle(
-                        fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.warning)),
+                        fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.warning)),
               ),
             ],
           ),
-          const Divider(height: 22, color: AppColors.border),
+          const SizedBox(height: 14),
           Row(
             children: [
               Expanded(child: _infoItem('有效期', _timeText())),
-              Container(width: 1, height: 28, color: AppColors.border),
+              const SizedBox(width: 8),
               Expanded(child: _infoItem('包含配额', _sizeText())),
             ],
           ),
@@ -289,44 +356,67 @@ class _OrderPayPageState extends State<OrderPayPage> {
     );
   }
 
+  /// 信息格：浅灰底，标签在上、数值在下（与套餐页卡片一致）
   Widget _infoItem(String label, String value) {
-    return Column(
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: AppColors.fill,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: const TextStyle(fontSize: 11, color: AppColors.textWeak)),
+          const SizedBox(height: 2),
+          Text(value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                  fontSize: 14, fontWeight: FontWeight.w700, color: kTabInk)),
+        ],
+      ),
+    );
+  }
+
+  /// 金额：「¥」小、数字大，统一数字字体
+  Widget _amountText(double value, {double size = 24, Color color = AppColors.danger}) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
       children: [
-        Text(label, style: const TextStyle(fontSize: 11, color: AppColors.textWeak)),
-        const SizedBox(height: 3),
-        Text(value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-                fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.textMain)),
+        Text('¥', style: AppText.num(size * 0.6, color: color, weight: FontWeight.w700)),
+        const SizedBox(width: 1),
+        Text(_yuan(value), style: AppText.num(size, color: color, weight: FontWeight.w700)),
       ],
     );
   }
 
   Widget _buildPriceCard() {
-    return AppCard(
+    return TabCard(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          _cardTitle('费用明细'),
+          const SizedBox(height: 12),
           if (widget.isUpgrade) ...[
-            _priceRow('升级目标套餐', _giftName, amount: '￥${_yuan(_payNum + _creditNum)}'),
-            const SizedBox(height: 8),
+            _priceRow('升级目标套餐', _giftName, amount: '¥${_yuan(_payNum + _creditNum)}'),
+            const SizedBox(height: 10),
             _priceRow('剩余价值抵扣', _creditMode,
-                amount: '-￥${_yuan(_creditNum)}', color: AppColors.success),
-            const Divider(height: 22, color: AppColors.border),
-          ] else ...[
+                amount: '-¥${_yuan(_creditNum)}', color: AppColors.success),
+          ] else
             // 订单金额行不再重复展示金额（下一行「应付金额」已展示）
             _priceRow('订单金额', _giftName),
-            const Divider(height: 22, color: AppColors.border),
-          ],
+          const Divider(height: 25, color: AppColors.border),
           Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               const Text('应付金额',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.textMain)),
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: kTabInk)),
               const Spacer(),
-              Text('￥${_yuan(_payNum)}',
-                  style: const TextStyle(
-                      fontSize: 20, fontWeight: FontWeight.w800, color: AppColors.danger)),
+              _amountText(_payNum),
             ],
           ),
         ],
@@ -344,124 +434,150 @@ class _OrderPayPageState extends State<OrderPayPage> {
             value,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
+            textAlign: amount == null ? TextAlign.right : TextAlign.left,
             style: TextStyle(fontSize: 13, color: color ?? AppColors.textSub),
           ),
         ),
-        if (amount != null && amount.isNotEmpty)
-          Text(amount,
-              style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: color ?? AppColors.textMain)),
+        if (amount != null && amount.isNotEmpty) ...[
+          const SizedBox(width: 8),
+          Text(amount, style: AppText.num(15, color: color ?? kTabInk)),
+        ],
       ],
     );
   }
 
   Widget _buildMethodCard() {
-    return AppCard(
+    return TabCard(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('支付方式',
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.textMain)),
+          _cardTitle('支付方式'),
           const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: _buildMethodTile(
-                  key: 'wechat',
-                  icon: Icons.chat,
-                  color: AppColors.wechat,
-                  title: '微信',
-                  subtitle: '暂未开放',
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _buildMethodTile(
-                  key: 'alipay',
-                  icon: Icons.account_balance_wallet,
-                  color: const Color(0xFF1677FF),
-                  title: '支付宝',
-                  subtitle: '推荐使用',
-                ),
-              ),
-            ],
+          _buildMethodTile(
+            key: 'alipay',
+            icon: Icons.account_balance_wallet_rounded,
+            color: const Color(0xFF1677FF),
+            title: '支付宝',
+            tag: '推荐',
+          ),
+          const SizedBox(height: 10),
+          // 微信 App 支付后端暂未接入：置灰展示，点击只提示、不可选中
+          _buildMethodTile(
+            key: 'wechat',
+            icon: Icons.chat_rounded,
+            color: AppColors.wechat,
+            title: '微信支付',
+            tag: '暂未开放',
+            available: false,
           ),
         ],
       ),
     );
   }
 
+  /// 支付方式行：图标底座 + 名称 + 标签 + 单选标记
   Widget _buildMethodTile({
     required String key,
     required IconData icon,
     required Color color,
     required String title,
-    required String subtitle,
+    required String tag,
+    bool available = true,
   }) {
-    final selected = _payMethod == key;
-    return GestureDetector(
-      onTap: _paying ? null : () => setState(() => _payMethod = key),
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-        decoration: BoxDecoration(
-          color: selected ? color.withValues(alpha: 0.06) : AppColors.fill,
-          borderRadius: BorderRadius.circular(AppDims.radiusTile),
-          border: Border.all(
-            color: selected ? color : AppColors.border,
-            width: selected ? 1.5 : 1,
+    final selected = available && _payMethod == key;
+    final radius = BorderRadius.circular(AppDims.radiusTile);
+    return Opacity(
+      opacity: available ? 1 : 0.55,
+      child: Material(
+        color: selected ? color.withValues(alpha: 0.06) : AppColors.fill,
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: BorderSide(
+            color: selected ? color : Colors.transparent,
+            width: 1.5,
           ),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: _paying
+              ? null
+              : () {
+                  if (!available) {
+                    Toast.show('$title暂未开放，请使用支付宝支付');
+                    return;
+                  }
+                  setState(() => _payMethod = key);
+                },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            child: Row(
               children: [
-                Icon(icon, size: 26, color: color),
-                const Spacer(),
-                Icon(
-                  selected ? Icons.check_circle : Icons.radio_button_unchecked,
-                  size: 18,
-                  color: selected ? color : AppColors.border,
+                Container(
+                  width: 36,
+                  height: 36,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Icon(icon, size: 20, color: color),
                 ),
+                const SizedBox(width: 12),
+                Text(title,
+                    style: const TextStyle(
+                        fontSize: 14.5, fontWeight: FontWeight.w600, color: kTabInk)),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: available ? color.withValues(alpha: 0.12) : Colors.white,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(tag,
+                      style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: available ? color : AppColors.textWeak)),
+                ),
+                const Spacer(),
+                if (available)
+                  Icon(
+                    selected ? Icons.check_circle_rounded : Icons.radio_button_unchecked,
+                    size: 20,
+                    color: selected ? color : AppColors.btnDisabled,
+                  ),
               ],
             ),
-            const SizedBox(height: 10),
-            Text(title,
-                style: const TextStyle(
-                    fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.textMain)),
-            const SizedBox(height: 2),
-            Text(subtitle,
-                style: const TextStyle(fontSize: 11, color: AppColors.textWeak)),
-          ],
+          ),
         ),
       ),
     );
   }
 
-  /// 协议勾选（订单金额下的独立区块；未勾选点支付时弹便捷确认弹窗）
+  /// 协议勾选（订单信息下的独立区块；未勾选点支付时弹便捷确认弹窗）
   Widget _buildAgreement() {
     return GestureDetector(
       onTap: _paying ? null : () => setState(() => _agreed = !_agreed),
       behavior: HitTestBehavior.opaque,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
+        // 上下留白扩大点击区域（整行高度 ≥ 44）
+        padding: const EdgeInsets.symmetric(vertical: 12),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Icon(
-              _agreed ? Icons.check_circle : Icons.radio_button_unchecked,
+              _agreed ? Icons.check_circle_rounded : Icons.radio_button_unchecked,
               size: 20,
               color: _agreed ? AppColors.primary : AppColors.textWeak,
             ),
             const SizedBox(width: 6),
-            const Text('阅读并同意', style: TextStyle(fontSize: 13.5, color: AppColors.textWeak)),
+            const Text('阅读并同意', style: TextStyle(fontSize: 13, color: AppColors.textSub)),
             GestureDetector(
               onTap: () => showServiceNotes(context),
               child: const Text('《QianClouds服务说明》',
-                  style: TextStyle(fontSize: 13.5, color: AppColors.primary)),
+                  style: TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.primary)),
             ),
           ],
         ),
@@ -469,20 +585,36 @@ class _OrderPayPageState extends State<OrderPayPage> {
     );
   }
 
+  /// 吸底支付栏：左侧应付金额，右侧确认按钮
   Widget _buildPayBar() {
-    return Container(
-      color: Colors.white,
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(top: BorderSide(color: AppColors.border)),
+      ),
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 10, 20, 10),
-          child: SizedBox(
-            width: double.infinity,
-            child: PrimaryButton(
-              text: '确认支付',
-              loading: _paying,
-              onTap: _confirmPay,
-            ),
+          padding: const EdgeInsets.fromLTRB(20, 10, 16, 10),
+          child: Row(
+            children: [
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('应付', style: TextStyle(fontSize: 11, color: AppColors.textWeak)),
+                  _amountText(_payNum, size: 22),
+                ],
+              ),
+              const SizedBox(width: 20),
+              Expanded(
+                child: PrimaryButton(
+                  text: _paying ? '支付中...' : '确认支付',
+                  loading: _paying,
+                  onTap: _confirmPay,
+                ),
+              ),
+            ],
           ),
         ),
       ),

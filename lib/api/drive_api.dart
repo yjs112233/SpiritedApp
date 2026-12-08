@@ -104,20 +104,23 @@ class DriveApi {
 
   /// 获取文件列表（isFirst 首次加载分页）
   static Future<ApiResult> getDriveItems(dynamic authId, String folderId,
-      {bool isFirst = true, int num = 1, String folderPath = ''}) {
+      {bool isFirst = true,
+      int num = 1,
+      String folderPath = '',
+      bool showLoading = true}) {
     if (isFirst) {
       return _req.postForm('/drives/$authId/items', {
         'isFirst': true,
         'num': num,
         'folderId': folderId,
         'uuid': CryptoUtil.generateUuid(),
-      });
+      }, showLoading: showLoading);
     }
     return _req.postForm('/drives/$authId/items/$folderId', {
       'isFirst': false,
       'num': num,
       'folderPath': folderPath,
-    });
+    }, showLoading: showLoading);
   }
 
   /// 获取文件夹列表（仅文件夹，创建任务时目录选择用）
@@ -131,20 +134,24 @@ class DriveApi {
   // ==================== 缓存层 ====================
 
   /// 获取文件列表（带缓存：优先读缓存，无缓存则请求并写入缓存）
-  static Future<ApiResult> getDriveItemsCached(dynamic authId, String folderId) async {
+  ///
+  /// [showLoading] 为 false 时不弹全屏遮罩，由页面自行展示加载态。
+  static Future<ApiResult> getDriveItemsCached(dynamic authId, String folderId,
+      {bool showLoading = true}) async {
     final cached = Store.getFileItems(authId, folderId);
     if (cached is Map && cached.containsKey('data')) {
       return ApiResult(code: 200, data: cached['data']);
     }
-    final result = await getDriveItems(authId, folderId);
+    final result = await getDriveItems(authId, folderId, showLoading: showLoading);
     _safeCacheItems(authId, folderId, result.data);
     return result;
   }
 
   /// 强制刷新文件列表（清缓存后重新请求）
-  static Future<ApiResult> getDriveItemsRefresh(dynamic authId, String folderId) async {
+  static Future<ApiResult> getDriveItemsRefresh(dynamic authId, String folderId,
+      {bool showLoading = true}) async {
     Store.clearFileItems(authId, folderId);
-    final result = await getDriveItems(authId, folderId);
+    final result = await getDriveItems(authId, folderId, showLoading: showLoading);
     _safeCacheItems(authId, folderId, result.data);
     return result;
   }

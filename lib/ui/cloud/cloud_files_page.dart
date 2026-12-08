@@ -29,6 +29,10 @@ class _CloudFilesPageState extends State<CloudFilesPage> {
   List<Map<String, dynamic>> _items = [];
   bool _loading = true;
   bool _isEmpty = false;
+  bool _loadFailed = false;
+
+  /// 加载代次：进入子目录/切面包屑/刷新时自增，过期请求的结果直接丢弃
+  int _loadGen = 0;
 
   @override
   void didChangeDependencies() {
@@ -46,12 +50,25 @@ class _CloudFilesPageState extends State<CloudFilesPage> {
     }
   }
 
-  Future<void> _loadFiles({bool forceRefresh = false}) async {
-    setState(() => _loading = true);
+  /// 加载当前目录。不弹全屏遮罩（慢网盘会长时间挡住返回），改用页内加载态；
+  /// 返回是否加载成功。
+  ///
+  /// [keepList] 为 true（下拉刷新）时保留当前列表，不切骨架屏，失败也不清空。
+  Future<bool> _loadFiles({bool forceRefresh = false, bool keepList = false}) async {
+    final gen = ++_loadGen;
+    final folderId = _folderId;
+    if (!keepList) {
+      setState(() {
+        _loading = true;
+        _loadFailed = false;
+      });
+    }
     try {
       final result = forceRefresh
-          ? await DriveApi.getDriveItemsRefresh(_authId, _folderId)
-          : await DriveApi.getDriveItemsCached(_authId, _folderId);
+          ? await DriveApi.getDriveItemsRefresh(_authId, folderId, showLoading: false)
+          : await DriveApi.getDriveItemsCached(_authId, folderId, showLoading: false);
+      // 页面已退出，或用户已切到别的目录：丢弃这次结果
+      if (!mounted || gen != _loadGen) return false;
       final data = result.data;
       final rawItems = (data is Map ? data['items'] : null) as List? ?? [];
       final items = <Map<String, dynamic>>[];
@@ -62,19 +79,25 @@ class _CloudFilesPageState extends State<CloudFilesPage> {
         item['_fileType'] = isDir ? 'folder' : Formatters.getFileType(name);
         final size = item['size'];
         item['_fileSize'] =
-            size != null && (size as num) > 0 ? Formatters.formatFileSize(size, 1) : '';
+            size is num && size > 0 ? Formatters.formatFileSize(size, 1) : '';
         items.add(item);
       }
       setState(() {
         _items = items;
         _isEmpty = items.isEmpty;
         _loading = false;
+        _loadFailed = false;
       });
+      return true;
     } catch (_) {
-      setState(() {
-        _loading = false;
-        _isEmpty = true;
-      });
+      if (!mounted || gen != _loadGen) return false;
+      if (!keepList) {
+        setState(() {
+          _loading = false;
+          _loadFailed = true;
+        });
+      }
+      return false;
     }
   }
 
@@ -105,8 +128,8 @@ class _CloudFilesPageState extends State<CloudFilesPage> {
   }
 
   Future<void> _refreshFiles() async {
-    await _loadFiles(forceRefresh: true);
-    Toast.show('已刷新');
+    final ok = await _loadFiles(forceRefresh: true);
+    if (ok) Toast.show('已刷新');
   }
 
   // ============ 新建文件夹 ============
@@ -137,7 +160,7 @@ class _CloudFilesPageState extends State<CloudFilesPage> {
 
   Future<void> _openFile(Map<String, dynamic> item) async {
     final size = item['size'];
-    if (size != null && (size as num) > 100 * 1024 * 1024) {
+    if (size is num && size > 100 * 1024 * 1024) {
       Toast.show('文件超过100M，请使用Web端下载');
       return;
     }
@@ -280,12 +303,21 @@ class _CloudFilesPageState extends State<CloudFilesPage> {
             Divider(height: 1, color: AppColors.border.withValues(alpha:0.6)),
             Expanded(
               child: _loading
-                  ? const SizedBox.shrink()
-                  : _isEmpty || _items.isEmpty
-                      ? const EmptyView(text: '文件夹为空')
+                  ? const _FilesSkeleton()
+                  : _loadFailed
+                      ? EmptyView(
+                          icon: Icons.cloud_off_rounded,
+                          text: '加载失败',
+                          desc: '网盘响应超时或网络异常',
+                          actionText: '重试',
+                          actionIcon: Icons.refresh_rounded,
+                          onAction: _loadFiles,
+                        )
+                      : _isEmpty || _items.isEmpty
+                          ? const EmptyView(text: '文件夹为空')
                       : RefreshIndicator(
                           color: AppColors.primary,
-                          onRefresh: () => _loadFiles(forceRefresh: true),
+                          onRefresh: () => _loadFiles(forceRefresh: true, keepList: true),
                           child: ListView.separated(
                             physics: const AlwaysScrollableScrollPhysics(),
                             padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
@@ -382,6 +414,40 @@ class _CloudFilesPageState extends State<CloudFilesPage> {
                   padding: EdgeInsets.all(6),
                   child: Icon(Icons.more_horiz, size: 18, color: AppColors.textWeak),
                 ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 文件列表骨架屏（行结构与真实文件行一致：图标块 + 两行文字）
+class _FilesSkeleton extends StatelessWidget {
+  const _FilesSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return SkeletonPulse(
+      child: ListView.builder(
+        physics: const NeverScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+        itemCount: 8,
+        itemBuilder: (_, i) => Container(
+          color: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          child: Row(
+            children: [
+              const SkeletonBox(width: 40, height: 40, radius: 12),
+              const SizedBox(width: 12),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SkeletonBox(width: i.isEven ? 170 : 120, height: 13),
+                  const SizedBox(height: 7),
+                  const SkeletonBox(width: 56, height: 10),
+                ],
               ),
             ],
           ),

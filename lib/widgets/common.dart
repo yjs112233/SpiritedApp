@@ -682,6 +682,7 @@ class EmptyView extends StatelessWidget {
     this.desc,
     this.icon = Icons.inbox_outlined,
     this.actionText,
+    this.actionIcon = Icons.add_rounded,
     this.onAction,
   });
 
@@ -689,6 +690,9 @@ class EmptyView extends StatelessWidget {
   final String? desc;
   final IconData icon;
   final String? actionText;
+
+  /// 操作按钮图标（默认「+」，重试等场景可换）
+  final IconData actionIcon;
   final VoidCallback? onAction;
 
   @override
@@ -757,7 +761,7 @@ class EmptyView extends StatelessWidget {
               const SizedBox(height: 24),
               PrimaryButton(
                 text: actionText!,
-                icon: Icons.add_rounded,
+                icon: actionIcon,
                 onTap: onAction,
                 height: 48,
               ),
@@ -936,7 +940,7 @@ class FileTypeBadge extends StatelessWidget {
   final double size;
 
   static const Map<String, int> _colors = {
-    'folder': 0xFFE9A100,
+    'folder': 0xFF5B84FF, // = AppColors.folder
     'image': 0xFFE5484D,
     'video': 0xFF7A4DE0,
     'audio': 0xFFD6409F,
@@ -971,7 +975,7 @@ class FileTypeBadge extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: c.withValues(alpha: type == 'folder' ? 0.16 : 0.11),
+        color: c.withValues(alpha: type == 'folder' ? 0.13 : 0.11),
         borderRadius: BorderRadius.circular(size * 0.3),
       ),
       alignment: Alignment.center,

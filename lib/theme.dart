@@ -42,6 +42,9 @@ class AppColors {
   static const Color mostSuccess = Color(0xFF7E9A2B);
   static const Color wechat = Color(0xFF07C160);
 
+  /// 文件夹图标色：品牌蓝的浅一档，与主题同色系（不再用琥珀黄）
+  static const Color folder = Color(0xFF5B84FF);
+
   static const Color btnDisabled = Color(0xFFD5D4CD);
   static const Color tabUnselected = textWeak;
 
