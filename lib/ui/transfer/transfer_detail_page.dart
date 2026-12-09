@@ -94,7 +94,17 @@ class _TransferDetailPageState extends State<TransferDetailPage> {
   void _renderDetail(Map<String, dynamic> task) {
     final taskName = task['name']?.toString() ?? task['taskName']?.toString() ?? '传输任务';
     final session = (task['session'] as Map?) ?? {};
-    final status = session['status']?.toString() ?? task['status']?.toString() ?? '';
+    // 状态口径与 Web 一致：任务自身 status（done_fully_success 等）优先，
+    // 其次 sessionDone.subStatus；session.status 只是笼统的 done，放最后兜底
+    final doneInfo = session['sessionDone'];
+    final status = [
+      task['status'],
+      doneInfo is Map ? doneInfo['subStatus'] : null,
+      session['status'],
+    ].map((e) => e?.toString() ?? '').firstWhere(
+          (e) => e.isNotEmpty && e != 'done',
+          orElse: () => session['status']?.toString() ?? '',
+        );
     final sourceItemsRaw = (task['sourceItems'] as List?) ?? [];
     final destinationItem = (task['destinationItem'] as Map?) ?? {};
     final drives = Store.getDrives() ?? [];
@@ -181,9 +191,9 @@ class _TransferDetailPageState extends State<TransferDetailPage> {
       _sourceItems = sourceItemsFormatted;
       _destDriveType = destDrive?['driveType']?.toString() ?? '';
       _destPath = buildPath(destNodes, destinationItem['name']);
-      _time = sessionTime != null && (sessionTime as num) > 0
+      _time = sessionTime is num && sessionTime > 0
           ? Formatters.secondsToTime((sessionTime / 1000).floor())
-          : '';
+          : _durationText(session['startTime'], session['endTime']);
       _startTime = session['startTime']?.toString() ?? '';
       _endTime = session['endTime']?.toString() ?? '';
       _timezone = session['timezone']?.toString() ?? '';
@@ -204,6 +214,15 @@ class _TransferDetailPageState extends State<TransferDetailPage> {
       _failTotal = failFile;
       _failHasMore = false;
     });
+  }
+
+  /// 没有 time 字段时，用 结束时间 - 开始时间 计算用时（与 Web 一致）
+  static String _durationText(dynamic start, dynamic end) {
+    final s = DateTime.tryParse(start?.toString().replaceFirst(' ', 'T') ?? '');
+    final e = DateTime.tryParse(end?.toString().replaceFirst(' ', 'T') ?? '');
+    if (s == null || e == null) return '';
+    final secs = e.difference(s).inSeconds;
+    return Formatters.secondsToTime(secs < 0 ? 0 : secs);
   }
 
   Future<void> _openFailList() async {
@@ -277,6 +296,9 @@ class _TransferDetailPageState extends State<TransferDetailPage> {
     }
     if (TaskUtils.isCanceled(s)) {
       return (label: '已取消', color: AppColors.textWeak, icon: Icons.do_not_disturb_on_rounded);
+    }
+    if (TaskUtils.isDone(s)) {
+      return (label: '已结束', color: AppColors.textSub, icon: Icons.check_circle_outline_rounded);
     }
     return (label: '未知状态', color: AppColors.textWeak, icon: Icons.help_outline_rounded);
   }
@@ -606,100 +628,46 @@ class _TransferDetailPageState extends State<TransferDetailPage> {
         style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: kTabInk));
   }
 
+  /// 统计：与 Web 详情同格式 —— 「已完成 / 总共」逐行展示，没有数据的行不出现
   Widget _buildDataCard() {
     return TabCard(
-      padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
+      padding: const EdgeInsets.fromLTRB(18, 18, 18, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _sectionTitle('传输统计'),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(child: _statTile('文件', '$_successFile', '/ $_totalFile')),
-              const SizedBox(width: 8),
-              Expanded(child: _statTile('文件夹', '$_successFolder', '/ $_totalFolder')),
-            ],
-          ),
           const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(child: _statTile('跳过', '$_skipFile', '项')),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _statTile('失败', '$_failNumber', '项',
-                    color: _failNumber > 0 ? AppColors.danger : null),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          _kvRow(Icons.data_usage_rounded, '总大小', _totalSize),
-          _kvRow(Icons.cloud_done_outlined, '已传输', _successSize),
-          _kvRow(Icons.skip_next_outlined, '已跳过', _skipSize),
+          _kvRow('文件', '$_successFile / $_totalFile'),
+          if (_totalFolder > 0) _kvRow('文件夹', '$_successFolder / $_totalFolder'),
+          _kvRow('大小', '$_successSize / $_totalSize'),
+          if (_skipFile > 0) _kvRow('跳过', '$_skipFile 项（$_skipSize）'),
+          if (_time.isNotEmpty) _kvRow('用时', _time),
           const Padding(
-            padding: EdgeInsets.symmetric(vertical: 10),
+            padding: EdgeInsets.symmetric(vertical: 6),
             child: Divider(height: 1, color: AppColors.border),
           ),
-          _kvRow(Icons.play_circle_outline_rounded, '开始时间', _startTime.isEmpty ? '-' : _startTime),
-          _kvRow(Icons.flag_outlined, '结束时间', _endTime.isEmpty ? '-' : _endTime),
-          _kvRow(Icons.timer_outlined, '传输用时', _time.isEmpty ? '-' : _time),
-          if (_timezone.isNotEmpty) _kvRow(Icons.public_rounded, '时区', _timezone),
+          _kvRow('开始时间', _startTime.isEmpty ? '-' : _startTime),
+          if (_endTime.isNotEmpty) _kvRow('结束时间', _endTime),
+          if (_timezone.isNotEmpty) _kvRow('时区', _timezone),
         ],
       ),
     );
   }
 
-  /// 数量格：标签在上，「成功数 / 总数」在下
-  Widget _statTile(String label, String value, String suffix, {Color? color}) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: color == null ? AppColors.fill : color.withValues(alpha: 0.07),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: const TextStyle(fontSize: 11, color: AppColors.textWeak)),
-          const SizedBox(height: 2),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: [
-              Flexible(
-                child: Text(value,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppText.num(20, color: color ?? kTabInk, weight: FontWeight.w700)),
-              ),
-              const SizedBox(width: 4),
-              Text(suffix, style: AppText.num(12, color: AppColors.textWeak, weight: FontWeight.w500)),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 明细行：图标 + 标签（左） + 数值（右对齐）
-  Widget _kvRow(IconData icon, String k, String v) {
+  /// 明细行：标签在左，数值右对齐
+  Widget _kvRow(String k, String v) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.symmetric(vertical: 7),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 1),
-            child: Icon(icon, size: 16, color: AppColors.textWeak),
-          ),
-          const SizedBox(width: 8),
-          Text(k, style: const TextStyle(fontSize: 13, color: AppColors.textWeak)),
+          Text(k, style: const TextStyle(fontSize: 13.5, color: AppColors.textWeak)),
           const SizedBox(width: 16),
           Expanded(
             child: Text(v,
                 textAlign: TextAlign.right,
                 style: const TextStyle(
-                    fontSize: 13, fontWeight: FontWeight.w500, color: AppColors.textSub)),
+                    fontSize: 13.5, fontWeight: FontWeight.w600, color: kTabInk)),
           ),
         ],
       ),

@@ -2,15 +2,14 @@
 ///
 /// 计划模型与后端 TimerPlanModel 对齐：{planType: 'day'|'week'|'month', num?, time: 'HH:mm'}
 /// - day 每天：仅需时间；week 每周：num=1~7；month 每月：num=1~28；分钟级精度
-/// - 自带一栏头部（左「定时计划 n/max」右「+添加」），新增默认 每周一 08:00
-/// - 每个计划一块：摘要行 + 周期分段选择 + 星期快选 / 日期宫格 + 时间
+/// - 交互对齐 Web TimerDialog：每个计划一行下拉框（周期 / 星期或日期 / 时 : 分），
+///   列表下方「添加计划」按钮（达到上限后隐藏），新增默认 每周一 08:00
 library;
 
 import 'package:flutter/material.dart';
 
 import '../theme.dart';
 import '../utils/formatters.dart';
-import 'common.dart';
 
 class TimerPlans extends StatefulWidget {
   const TimerPlans({
@@ -112,345 +111,233 @@ class TimerPlansState extends State<TimerPlans> {
     _emit();
   }
 
-  Future<void> _onTimeChange(int idx) async {
+  void _setTime(int idx, {String? hour, String? minute}) {
     final old = _rows[idx]['time'].toString().split(':');
-    final picked = await showTimePicker(
-      context: context,
-      initialTime:
-          TimeOfDay(hour: int.tryParse(old[0]) ?? 8, minute: int.tryParse(old[1]) ?? 0),
-      builder: (ctx, child) => MediaQuery(
-        data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: true),
-        child: child!,
-      ),
-    );
-    if (picked == null) return;
-    final time =
-        '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
+    final h = hour ?? _two(old.isNotEmpty ? old[0] : '08');
+    final m = minute ?? _two(old.length > 1 ? old[1] : '00');
     setState(() {
       _rows[idx] = _toRow({
         'type': _rows[idx]['type'],
         'num': _rows[idx]['num'],
-        'time': time,
+        'time': '$h:$m',
       });
     });
     _emit();
   }
 
+  static String _two(String v) => v.padLeft(2, '0');
+
+  static final _hours = List.generate(24, (i) => _two('$i'));
+  static final _minutes = List.generate(60, (i) => _two('$i'));
+
   @override
   Widget build(BuildContext context) {
-    final full = _rows.length >= widget.max;
+    final duplicate = hasDuplicatePlans(toPlans());
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        // 头部：标题 + 已用/上限 + 添加
         Row(
           children: [
             const Text('定时计划',
                 style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.textMain)),
             const SizedBox(width: 8),
-            Text('${_rows.length}/${widget.max}',
-                style: AppText.num(13, color: AppColors.textWeak, weight: FontWeight.w500)),
-            const Spacer(),
-            Material(
-              color: full ? AppColors.fill : AppColors.primaryLight,
-              borderRadius: BorderRadius.circular(12),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: full ? null : _addPlan,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 7, 12, 7),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.add_rounded,
-                          size: 16, color: full ? AppColors.textWeak : AppColors.primary),
-                      const SizedBox(width: 2),
-                      Text(full ? '已达上限' : '添加',
-                          style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: full ? AppColors.textWeak : AppColors.primary)),
-                    ],
-                  ),
+            Text('最多 ${widget.max} 个',
+                style: const TextStyle(fontSize: 12, color: AppColors.textWeak)),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (_rows.isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 10),
+            child: Text('暂无定时计划，添加后将按计划自动执行',
+                style: TextStyle(fontSize: 12.5, color: AppColors.textWeak)),
+          ),
+        for (var i = 0; i < _rows.length; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _buildRow(i),
+          ),
+        if (duplicate)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 8),
+            child: Row(
+              children: [
+                Icon(Icons.error_outline_rounded, size: 14, color: AppColors.danger),
+                SizedBox(width: 4),
+                Text('存在相同的定时计划，请修改',
+                    style: TextStyle(fontSize: 12, color: AppColors.danger)),
+              ],
+            ),
+          ),
+        // 未达上限才显示添加按钮（与 Web 一致）
+        if (_rows.length < widget.max)
+          Material(
+            color: AppColors.primaryLight,
+            borderRadius: BorderRadius.circular(12),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: _addPlan,
+              child: const SizedBox(
+                height: 42,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.add_rounded, size: 18, color: AppColors.primary),
+                    SizedBox(width: 4),
+                    Text('添加计划',
+                        style: TextStyle(
+                            fontSize: 13.5, fontWeight: FontWeight.w600, color: AppColors.primary)),
+                  ],
                 ),
               ),
             ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        if (_rows.isEmpty)
-          _buildEmpty()
-        else
-          for (var i = 0; i < _rows.length; i++) ...[
-            if (i > 0) const SizedBox(height: 10),
-            _buildRow(i),
-          ],
+          ),
       ],
     );
   }
 
-  Widget _buildEmpty() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
-      decoration: BoxDecoration(
-        color: AppColors.fill,
-        borderRadius: BorderRadius.circular(AppDims.radiusTile),
-      ),
-      child: const Row(
-        children: [
-          Icon(Icons.event_busy_outlined, size: 22, color: AppColors.textWeak),
-          SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('暂无定时计划',
-                    style: TextStyle(
-                        fontSize: 13.5, fontWeight: FontWeight.w600, color: AppColors.textSub)),
-                SizedBox(height: 2),
-                Text('添加后将按计划自动执行同步',
-                    style: TextStyle(fontSize: 12, color: AppColors.textWeak)),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 计划摘要（如「每周一 08:00」）
-  String _summary(Map<String, dynamic> row) {
-    final type = row['type'] as String;
-    final num = row['num'] as int;
-    final time = row['time'].toString();
-    if (type == 'week') return '每${_weekNames[num.clamp(1, 7) - 1]} $time';
-    if (type == 'month') return '每月${_monthNames[num - 1]} $time';
-    return '每天 $time';
-  }
-
-  /// 单个计划：摘要行 + 周期分段选择 +（每周：星期快选）+ 日期/时间
+  /// 单个计划一行：周期 ▾ [星期/日期 ▾] 时 ▾ : 分 ▾  删除
   Widget _buildRow(int i) {
     final row = _rows[i];
     final type = row['type'] as String;
     final num = row['num'] as int;
+    final time = row['time'].toString().split(':');
+    final hour = _two(time.isNotEmpty ? time[0] : '08');
+    final minute = _two(time.length > 1 ? time[1] : '00');
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(12, 6, 6, 12),
+      padding: const EdgeInsets.fromLTRB(8, 8, 2, 8),
       decoration: BoxDecoration(
         color: AppColors.fill,
-        borderRadius: BorderRadius.circular(AppDims.radiusTile),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.event_repeat_rounded, size: 17, color: AppColors.primary),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  _summary(row),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.textMain),
-                ),
-              ),
-              IconButton(
-                onPressed: () => _removePlan(i),
-                tooltip: '删除计划',
-                visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.delete_outline_rounded, size: 19, color: AppColors.textWeak),
-              ),
-            ],
-          ),
-          Padding(
-            padding: const EdgeInsets.only(right: 6),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _buildTypeSegment(i, row['typeIndex'] as int),
-                if (type == 'week') ...[
-                  const SizedBox(height: 10),
-                  _buildWeekChips(i, num.clamp(1, 7)),
-                ],
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    if (type == 'month') ...[
-                      Expanded(
-                        child: _fieldTile(
-                          icon: Icons.calendar_today_rounded,
-                          label: '日期',
-                          value: _monthNames[num - 1],
-                          onTap: () => _pickMonthDay(i),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                    Expanded(
-                      child: _fieldTile(
-                        icon: Icons.access_time_rounded,
-                        label: '时间',
-                        value: row['time'].toString(),
-                        onTap: () => _onTimeChange(i),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 周期分段选择：每天 / 每周 / 每月（直接点选，不再弹二级面板）
-  Widget _buildTypeSegment(int i, int typeIndex) {
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: AppColors.border.withValues(alpha: 0.7),
-        borderRadius: BorderRadius.circular(11),
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
         children: [
-          for (var t = 0; t < _typeNames.length; t++)
+          Expanded(
+            flex: 5,
+            child: _dropdown<int>(
+              value: row['typeIndex'] as int,
+              label: _typeNames[row['typeIndex'] as int],
+              items: {for (var t = 0; t < _typeNames.length; t++) t: _typeNames[t]},
+              onSelected: (t) => _onTypeChange(i, t),
+            ),
+          ),
+          if (type == 'week') ...[
+            const SizedBox(width: 6),
             Expanded(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: t == typeIndex ? null : () => _onTypeChange(i, t),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
-                  height: 32,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: t == typeIndex ? Colors.white : Colors.white.withValues(alpha: 0),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    _typeNames[t],
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: t == typeIndex ? FontWeight.w700 : FontWeight.w500,
-                      color: t == typeIndex ? AppColors.primary : AppColors.textSub,
-                    ),
-                  ),
-                ),
+              flex: 5,
+              child: _dropdown<int>(
+                value: num,
+                label: _weekNames[num - 1],
+                items: {for (var d = 1; d <= 7; d++) d: _weekNames[d - 1]},
+                onSelected: (d) => _onNumChange(i, d),
               ),
             ),
+          ],
+          if (type == 'month') ...[
+            const SizedBox(width: 6),
+            Expanded(
+              flex: 5,
+              child: _dropdown<int>(
+                value: num,
+                label: _monthNames[num - 1],
+                items: {for (var d = 1; d <= 28; d++) d: _monthNames[d - 1]},
+                onSelected: (d) => _onNumChange(i, d),
+              ),
+            ),
+          ],
+          const SizedBox(width: 6),
+          Expanded(
+            flex: 4,
+            child: _dropdown<String>(
+              value: hour,
+              label: hour,
+              items: {for (final h in _hours) h: h},
+              onSelected: (h) => _setTime(i, hour: h),
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 3),
+            child: Text(':',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.textSub)),
+          ),
+          Expanded(
+            flex: 4,
+            child: _dropdown<String>(
+              value: minute,
+              label: minute,
+              items: {for (final m in _minutes) m: m},
+              onSelected: (m) => _setTime(i, minute: m),
+            ),
+          ),
+          SizedBox(
+            width: 34,
+            height: 36,
+            child: IconButton(
+              onPressed: () => _removePlan(i),
+              tooltip: '删除计划',
+              padding: EdgeInsets.zero,
+              icon: const Icon(Icons.close_rounded, size: 18, color: AppColors.textWeak),
+            ),
+          ),
         ],
       ),
     );
   }
 
-  /// 星期快选：一 ~ 日 七个圆点
-  Widget _buildWeekChips(int i, int num) {
-    const short = ['一', '二', '三', '四', '五', '六', '日'];
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        for (var d = 1; d <= 7; d++)
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: d == num ? null : () => _onNumChange(i, d),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 160),
-              width: 32,
-              height: 32,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: d == num ? AppColors.primary : Colors.white,
-              ),
-              child: Text(
-                short[d - 1],
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: d == num ? FontWeight.w700 : FontWeight.w500,
-                  color: d == num ? Colors.white : AppColors.textSub,
-                ),
+  /// 下拉框：白底小块 + 下拉箭头，点开为可滚动的选项菜单（当前项高亮）
+  Widget _dropdown<T>({
+    required T value,
+    required String label,
+    required Map<T, String> items,
+    required ValueChanged<T> onSelected,
+  }) {
+    return PopupMenuButton<T>(
+      initialValue: value,
+      onSelected: onSelected,
+      tooltip: '',
+      position: PopupMenuPosition.under,
+      constraints: const BoxConstraints(minWidth: 84, maxHeight: 280),
+      itemBuilder: (_) => [
+        for (final e in items.entries)
+          PopupMenuItem<T>(
+            value: e.key,
+            height: 40,
+            child: Text(
+              e.value,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: e.key == value ? FontWeight.w700 : FontWeight.w400,
+                color: e.key == value ? AppColors.primary : AppColors.textMain,
               ),
             ),
           ),
       ],
-    );
-  }
-
-  /// 字段块：图标 + 标签 + 当前值 + 箭头，整块可点
-  Widget _fieldTile({
-    required IconData icon,
-    required String label,
-    required String value,
-    required VoidCallback onTap,
-  }) {
-    return Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(11),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 10, 6, 10),
-          child: Row(
-            children: [
-              Icon(icon, size: 16, color: AppColors.textWeak),
-              const SizedBox(width: 6),
-              Text(label, style: const TextStyle(fontSize: 12.5, color: AppColors.textWeak)),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  value,
-                  maxLines: 1,
-                  textAlign: TextAlign.right,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppText.num(15, color: AppColors.textMain),
-                ),
+      child: Container(
+        height: 36,
+        padding: const EdgeInsets.only(left: 8, right: 2),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(9),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.clip,
+                style: const TextStyle(
+                    fontSize: 13.5, fontWeight: FontWeight.w600, color: AppColors.textMain),
               ),
-              const Icon(Icons.chevron_right_rounded, size: 18, color: AppColors.textWeak),
-            ],
-          ),
+            ),
+            const Icon(Icons.arrow_drop_down_rounded, size: 18, color: AppColors.textWeak),
+          ],
         ),
       ),
     );
-  }
-
-  /// 每月几号：7 列日期宫格面板
-  Future<void> _pickMonthDay(int i) async {
-    final current = _rows[i]['num'] as int;
-    final picked = await showAppSheet<int>(
-      context,
-      title: '每月执行日期',
-      subtitle: '为保证每月都能执行，可选 1 ~ 28 日',
-      builder: (ctx) => GridView.count(
-        crossAxisCount: 7,
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        mainAxisSpacing: 8,
-        crossAxisSpacing: 8,
-        children: [
-          for (var d = 1; d <= 28; d++)
-            Material(
-              color: d == current ? AppColors.primary : AppColors.fill,
-              shape: const CircleBorder(),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: () => Navigator.pop(ctx, d),
-                child: Center(
-                  child: Text(
-                    '$d',
-                    style: AppText.num(15,
-                        color: d == current ? Colors.white : AppColors.textMain),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-    if (picked != null) _onNumChange(i, picked);
   }
 }
 

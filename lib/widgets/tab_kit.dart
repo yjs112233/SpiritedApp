@@ -373,8 +373,11 @@ class TabProgressBar extends StatelessWidget {
         child: Stack(
           children: [
             Positioned.fill(child: ColoredBox(color: track)),
+            // heightFactor 必须给：Stack 对非定位子节点是松约束，
+            // 不撑满高度的话填充层高度为 0（表现为进度条永远是灰色轨道）
             FractionallySizedBox(
               widthFactor: v,
+              heightFactor: 1,
               alignment: Alignment.centerLeft,
               child: DecoratedBox(
                 decoration: BoxDecoration(
