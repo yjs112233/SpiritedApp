@@ -549,7 +549,7 @@ class _SyncListPageState extends State<SyncListPage>
   String _eyebrow() {
     if (_loading || _list.isEmpty) return '自动化文件同步';
     final running = _countWhere((t) => t['isRunning'] == true);
-    return running > 0 ? '$running 个任务正在同步' : '共 ${_list.length} 个同步任务';
+    return running > 0 ? '$running 个任务正在同步' : '共 ${_list.length} 个任务';
   }
 
   Widget _buildTaskCard(Map<String, dynamic> task) {
@@ -695,7 +695,7 @@ class _SyncListPageState extends State<SyncListPage>
             children: [
               Expanded(
                 child: Text(
-                  '创建于 ${Formatters.formatDateTime(task['createTimeTs'] ?? task['createTime'])}',
+                  Formatters.formatDateTime(task['createTimeTs'] ?? task['createTime']),
                   style: const TextStyle(fontSize: 11, color: AppColors.textWeak),
                 ),
               ),
@@ -711,7 +711,7 @@ class _SyncListPageState extends State<SyncListPage>
                 ),
                 const SizedBox(width: 8),
               ],
-              _actionChip('更多', Icons.more_horiz, AppColors.textSub, () => _moreActions(task)),
+              _actionChip('', Icons.more_horiz, AppColors.textSub, () => _moreActions(task)),
             ],
           ),
         ],

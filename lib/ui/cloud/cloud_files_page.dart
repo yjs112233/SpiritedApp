@@ -156,39 +156,6 @@ class _CloudFilesPageState extends State<CloudFilesPage> {
     }
   }
 
-  // ============ 文件下载/预览 ============
-
-  Future<void> _openFile(Map<String, dynamic> item) async {
-    final size = item['size'];
-    if (size is num && size > 100 * 1024 * 1024) {
-      Toast.show('文件超过100M，请使用Web端下载');
-      return;
-    }
-    final name = item['name']?.toString() ?? '';
-    final ext = name.contains('.') ? name.split('.').last.toLowerCase() : '';
-    const imageExts = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'];
-    if (!imageExts.contains(ext)) {
-      Toast.show('暂不支持预览此格式，请使用Web端下载');
-      return;
-    }
-    try {
-      final (bytes, _) =
-          await DriveApi.downloadItem(_authId, item['id'], _folderId);
-      if (!mounted) return;
-      showDialog(
-        context: context,
-        builder: (ctx) => Dialog(
-          backgroundColor: Colors.black,
-          insetPadding: const EdgeInsets.all(12),
-          child: InteractiveViewer(
-            maxScale: 5,
-            child: Image.memory(bytes, fit: BoxFit.contain),
-          ),
-        ),
-      );
-    } catch (_) {}
-  }
-
   // ============ 三点菜单 ============
 
   Future<void> _onItemMenu(Map<String, dynamic> item) async {
@@ -379,7 +346,8 @@ class _CloudFilesPageState extends State<CloudFilesPage> {
     return Material(
       color: Colors.white,
       child: InkWell(
-        onTap: isDir ? () => _enterFolder(item) : () => _openFile(item),
+        // 点击文件不再触发下载/预览（下载请使用 Web 端），仅文件夹可点击进入
+        onTap: isDir ? () => _enterFolder(item) : null,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           child: Row(

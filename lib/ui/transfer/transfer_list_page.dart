@@ -761,26 +761,7 @@ class _TransferListPageState extends State<TransferListPage>
               ],
             ),
           ],
-          // done 计数
-          if (task['isDone'] == true) ...[
-            Row(
-              children: [
-                const Icon(Icons.check_circle_outline, size: 14, color: AppColors.success),
-                const SizedBox(width: 2),
-                Text('成功 ${_num(task['successCount']).toInt()}',
-                    style: const TextStyle(fontSize: 12, color: AppColors.success)),
-                const SizedBox(width: 12),
-                if (_num(task['failedCount']) > 0) ...[
-                  const Icon(Icons.error_outline, size: 14, color: AppColors.danger),
-                  const SizedBox(width: 2),
-                  Text('失败 ${_num(task['failedCount']).toInt()}',
-                      style: const TextStyle(fontSize: 12, color: AppColors.danger)),
-                ] else
-                  Text('共 ${_num(task['totalAll']).toInt()} 项',
-                      style: const TextStyle(fontSize: 12, color: AppColors.textWeak)),
-              ],
-            ),
-          ],
+          // done 计数已合并到底部操作行左侧（见下）
           // 运行中文件明细（可展开）
           if (isRunning && (task['streamItems'] as List).isNotEmpty) ...[
             const SizedBox(height: 8),
@@ -807,10 +788,26 @@ class _TransferListPageState extends State<TransferListPage>
           const SizedBox(height: 10),
           // 操作按钮行
           // running=暂停+停止；pause=恢复；
-          // done=续传（断点续传）/再次执行（全量重扫）+ 更多（详情/删除，详情不再占卡片位置）
+          // done=计数（共/失败，靠左）+续传（断点续传）/再次执行（全量重扫）+ 更多（详情/删除）
           Row(
-            mainAxisAlignment: MainAxisAlignment.end,
             children: [
+              if (task['isDone'] == true)
+                Expanded(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('共 ${_num(task['totalAll']).toInt()} 项',
+                          style: const TextStyle(fontSize: 12, color: AppColors.textWeak)),
+                      if (_num(task['failedCount']) > 0) ...[
+                        const SizedBox(width: 12),
+                        const Icon(Icons.error_outline, size: 14, color: AppColors.danger),
+                        const SizedBox(width: 2),
+                        Text('失败 ${_num(task['failedCount']).toInt()}',
+                            style: const TextStyle(fontSize: 12, color: AppColors.danger)),
+                      ],
+                    ],
+                  ),
+                ),
               if (isRunning) ...[
                 _actionChip('暂停', Icons.pause, AppColors.warning, () => _pauseTask(task)),
                 const SizedBox(width: 8),
@@ -823,7 +820,7 @@ class _TransferListPageState extends State<TransferListPage>
                 else
                   _actionChip('再次执行', Icons.restart_alt, AppColors.primary, () => _restartTask(task)),
                 const SizedBox(width: 8),
-                _actionChip('更多', Icons.more_horiz, AppColors.textSub, () => _moreActions(task)),
+                _actionChip('', Icons.more_horiz, AppColors.textSub, () => _moreActions(task)),
               ],
             ],
           ),

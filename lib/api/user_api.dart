@@ -154,21 +154,42 @@ class UserApi {
   }
 
   /// 修改昵称
-  static Future<ApiResult> resetNickname(String nickname) {
-    return _req.postForm('/user/info/reset/nickname', {'nickname': nickname});
+  static Future<ApiResult> resetNickname(String nickname,
+      {bool showLoading = true}) {
+    return _req.postForm('/user/info/reset/nickname', {'nickname': nickname},
+        showLoading: showLoading);
   }
 
-  /// 发送绑定手机验证码
-  static Future<ApiResult> sendSmsCode(String phoneNumber) {
-    return _req.postForm('/user/sms/bind', {'phoneNumber': phoneNumber});
+  /// 发送绑定手机验证码（/user/sms/bind 与 sms/login 不同，无验证码参数）
+  static Future<ApiResult> sendSmsCode(String phoneNumber,
+      {bool showLoading = true}) {
+    return _req.postForm('/user/sms/bind', {'phoneNumber': phoneNumber},
+        showLoading: showLoading);
   }
 
-  /// 绑定手机号（返回 data=合并场景老账户新签发的 token）
-  static Future<ApiResult> resetPhone(String phoneNumber, String code) {
-    return _req.postForm('/user/info/reset/phone', {
+  /// 绑定手机号。正常返回 data=null；微信→手机号账户合并场景 data=新签发 token，
+  /// 需落盘保持登录态（镜像 smsLogin/signIn）
+  static Future<ApiResult> resetPhone(String phoneNumber, String code,
+      {bool showLoading = true}) async {
+    final result = await _req.postForm('/user/info/reset/phone', {
       'phoneNumber': phoneNumber,
       'code': code,
-    });
+    }, showLoading: showLoading);
+    if (result.data is String && (result.data as String).isNotEmpty) {
+      Store.saveToken(result.data as String);
+    }
+    return result;
+  }
+
+  /// 修改密码（明文提交，与 Web HttpRequest.js resetPassword 一致，勿做 md5）。
+  /// 初始密码账户（isInitPwd）后端忽略 oldPassword，可传空串。
+  /// 键顺序 oldPassword→newPassword 与 Web 完全一致（X-IDE 以插入序拼接）
+  static Future<ApiResult> resetPassword(String oldPassword, String newPassword,
+      {bool showLoading = true}) {
+    return _req.postForm('/user/info/reset/password', {
+      'oldPassword': oldPassword,
+      'newPassword': newPassword,
+    }, showLoading: showLoading);
   }
 
   /// 留言反馈

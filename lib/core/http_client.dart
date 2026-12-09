@@ -544,36 +544,40 @@ class _ToastWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 顶部展示：软键盘弹起时不会遮挡提示，并让出状态栏安全区
     return Positioned(
-      bottom: 132,
+      top: 0,
       left: 0,
       right: 0,
       child: IgnorePointer(
-        child: Center(
-          child: TweenAnimationBuilder<double>(
-            tween: Tween(begin: 0, end: 1),
-            duration: const Duration(milliseconds: 180),
-            curve: Curves.easeOut,
-            builder: (_, t, child) => Opacity(
-              opacity: t,
-              child: Transform.translate(offset: Offset(0, 8 * (1 - t)), child: child),
-            ),
-            child: Container(
-              constraints: const BoxConstraints(maxWidth: 300),
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-              decoration: BoxDecoration(
-                color: const Color(0xFF16181D),
-                borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: EdgeInsets.only(top: MediaQuery.of(context).padding.top + 12),
+          child: Center(
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: 1),
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOut,
+              builder: (_, t, child) => Opacity(
+                opacity: t,
+                child: Transform.translate(offset: Offset(0, -8 * (1 - t)), child: child),
               ),
-              child: Text(
-                message,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 14,
-                  height: 1.4,
-                  color: Colors.white,
-                  decoration: TextDecoration.none,
-                  fontWeight: FontWeight.w500,
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 300),
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF16181D),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  message,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    height: 1.4,
+                    color: Colors.white,
+                    decoration: TextDecoration.none,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ),
             ),

@@ -144,7 +144,13 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
             : typeName,
       });
     }
-    setState(() => _drives = list);
+    setState(() {
+      _drives = list;
+      // 选源单选默认选中第一个云盘（仅未选择过时）
+      if (_sourceRadioDriveId.isEmpty && list.isNotEmpty) {
+        _sourceRadioDriveId = list.first['id'].toString();
+      }
+    });
   }
 
   // ==================== Step1: 源 ====================
@@ -695,7 +701,8 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
     );
   }
 
-  /// 云盘选择列表（Step1/Step2 共用）：左 radio 整盘选择，右「浏览」进目录
+  /// 云盘选择列表（Step1/Step2 共用）：行点击=整盘选中（radio），
+  /// 云盘图标/名称/右侧打开 icon 才进入浏览
   Widget _buildDrivePickList({required bool isDest}) {
     final radioId = isDest ? _destRadioDriveId : _sourceRadioDriveId;
     return Column(
@@ -715,11 +722,15 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
             itemBuilder: (_, i) {
               final drive = _drives[i];
               final checked = drive['id'].toString() == radioId;
-              // 百度作为目标：整盘不可选（根目录受限），点击即进入浏览并自动跳转指定文件夹
+              // 百度作为目标：整盘不可选（根目录受限），行点击不进入浏览，仅提示可选范围
               final baiduDest = isDest && drive['driveType'] == 'baidu';
+              // 进入浏览（打开目录）：仅右侧打开 icon 一处可点
+              void openBrowse() =>
+                  isDest ? _selectDestDrive(drive) : _selectSourceDrive(drive);
               return AppCard(
+                // 行点击默认触发选中（radio）；百度目标整盘不可选，点击行给提示
                 onTap: () => baiduDest
-                    ? _selectDestDrive(drive)
+                    ? Toast.show('百度云盘只能选择" /我的应用数据/QianClouds "文件夹及子项')
                     : (isDest ? _selectDestEntireDrive(drive) : _selectSourceEntireDrive(drive)),
                 child: Row(
                   children: [
@@ -733,25 +744,30 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
                           : (checked ? AppColors.primary : AppColors.border),
                     ),
                     const SizedBox(width: 10),
-                    DriveIcon(driveType: drive['driveType']?.toString(), size: 36),
-                    const SizedBox(width: 10),
+                    // 云盘图标 + 名称：随行选中，不进入浏览
                     Expanded(
-                      child: Text(
-                        drive['name']?.toString() ?? '',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: AppColors.textMain),
+                      child: Row(
+                        children: [
+                          DriveIcon(driveType: drive['driveType']?.toString(), size: 36),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              drive['name']?.toString() ?? '',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: AppColors.textMain),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
+                    // 打开 icon（原「浏览」胶囊）
                     GestureDetector(
-                      onTap: () => isDest ? _selectDestDrive(drive) : _selectSourceDrive(drive),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                        decoration: BoxDecoration(
-                          border: Border.all(color: AppColors.primary.withValues(alpha:0.5)),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: const Text('浏览', style: TextStyle(fontSize: 12, color: AppColors.primary)),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: openBrowse,
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                        child: Icon(Icons.folder_open, size: 20, color: AppColors.primary),
                       ),
                     ),
                   ],
@@ -820,7 +836,8 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
     return Material(
       color: Colors.white,
       child: InkWell(
-        onTap: () => isDir ? _openSourceFolder(item) : _toggleSelectItem(item),
+        // 点击行=选中（与云盘层语义一致）；进入目录只走右侧打开 icon
+        onTap: () => _toggleSelectItem(item),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           child: Row(
@@ -847,6 +864,15 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
               if ((item['_fileSize'] ?? '').toString().isNotEmpty)
                 Text(item['_fileSize'].toString(),
                     style: const TextStyle(fontSize: 11, color: AppColors.textWeak)),
+              if (isDir)
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => _openSourceFolder(item),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                    child: Icon(Icons.folder_open, size: 20, color: AppColors.primary),
+                  ),
+                ),
             ],
           ),
         ),
@@ -893,7 +919,8 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
     return Material(
       color: Colors.white,
       child: InkWell(
-        onTap: () => _openDestFolder(item),
+        // 点击行=选中该文件夹（与源/云盘层语义一致）；进入目录只走右侧打开 icon
+        onTap: () => _selectDestFolder(item),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           child: Row(
@@ -917,7 +944,14 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
                   style: const TextStyle(fontSize: 14, color: AppColors.textMain),
                 ),
               ),
-              const Icon(Icons.chevron_right, size: 18, color: AppColors.border),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _openDestFolder(item),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                  child: Icon(Icons.folder_open, size: 20, color: AppColors.primary),
+                ),
+              ),
             ],
           ),
         ),
