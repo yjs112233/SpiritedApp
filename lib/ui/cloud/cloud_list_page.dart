@@ -257,6 +257,8 @@ class _CloudListPageState extends State<CloudListPage>
 
   void _openAdd() => Navigator.pushNamed(context, '/cloud/add');
 
+  void _openSearch() => Navigator.pushNamed(context, '/cloud/search');
+
   void _openFiles(Map<String, dynamic> drive) {
     Navigator.pushNamed(context, '/cloud/files', arguments: {
       'authId': drive['id'],
@@ -383,6 +385,8 @@ class _CloudListPageState extends State<CloudListPage>
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _buildHeader(),
+                // 全云搜索入口：有云盘时才展示
+                if (!_loading && !showEmpty) _buildSearchEntry(),
                 Expanded(
                   child: _loading
                       ? const _HomeSkeleton()
@@ -449,6 +453,52 @@ class _CloudListPageState extends State<CloudListPage>
             child: const Icon(Icons.add_rounded, size: 22, color: Colors.white),
           ),
         ],
+      ),
+    );
+  }
+
+  /// 全云搜索入口：外观是搜索框，点击进入搜索页
+  Widget _buildSearchEntry() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Container(
+        height: 44,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(22),
+          boxShadow: _softShadow,
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          shape: const StadiumBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: _openSearch,
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  Icon(Icons.search_rounded, size: 20, color: AppColors.textWeak),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '搜索全部云盘中的文件',
+                      style: TextStyle(fontSize: 14, color: AppColors.textWeak),
+                    ),
+                  ),
+                  Text(
+                    '全云搜索',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

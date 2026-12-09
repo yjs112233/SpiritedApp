@@ -46,6 +46,12 @@ class _CloudFilesPageState extends State<CloudFilesPage> {
       _routeList = [
         {'id': 'myroot', 'name': _driveName}
       ];
+      // 可选：直接定位到指定文件夹（全云搜索结果「打开文件夹」）
+      final folderId = args?['folderId']?.toString() ?? '';
+      if (folderId.isNotEmpty && folderId != 'myroot') {
+        _folderId = folderId;
+        _routeList.add({'id': folderId, 'name': args?['folderName']?.toString() ?? ''});
+      }
       _loadFiles();
     }
   }

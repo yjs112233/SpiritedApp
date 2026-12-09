@@ -131,6 +131,31 @@ class DriveApi {
     });
   }
 
+  // ==================== 全云搜索 ====================
+
+  /// 全云搜索：对已授权的所有云盘按关键词搜索，返回按云盘分组的结果
+  /// （对应 Web HttpRequest.cloudSearch）。
+  /// 带 uuid 跳过网关幂等（同关键词 1 秒内重复搜索会被拒 code 100）；
+  /// 加载态与失败提示由搜索页自行展示。
+  static Future<List<dynamic>> searchAll(String keyword) async {
+    final result = await _req.postForm('/drives/search', {
+      'keyword': keyword,
+      'uuid': CryptoUtil.generateUuid(),
+    }, showLoading: false, silent: true);
+    return (result.data as List?)?.toList() ?? [];
+  }
+
+  /// 全云搜索：单个搜索结果的详情（大小/更新时间/全路径）
+  /// （对应 Web HttpRequest.cloudSearchDetails）
+  static Future<Map<String, dynamic>?> searchDetails(dynamic authId, dynamic itemId) async {
+    final result = await _req.postForm('/drives/search/details', {
+      'authId': authId,
+      'itemId': itemId,
+      'uuid': CryptoUtil.generateUuid(),
+    }, showLoading: false, silent: true);
+    return result.data is Map<String, dynamic> ? result.data : null;
+  }
+
   // ==================== 缓存层 ====================
 
   /// 获取文件列表（带缓存：优先读缓存，无缓存则请求并写入缓存）

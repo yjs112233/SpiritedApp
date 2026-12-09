@@ -9,6 +9,7 @@ import 'ui/login/login_page.dart';
 import 'ui/login/register_page.dart';
 import 'ui/cloud/cloud_add_page.dart';
 import 'ui/cloud/cloud_files_page.dart';
+import 'ui/cloud/cloud_search_page.dart';
 import 'ui/transfer/transfer_create_page.dart';
 import 'ui/transfer/transfer_detail_page.dart';
 import 'ui/sync/sync_create_page.dart';
@@ -73,6 +74,7 @@ class SpiritedApp extends StatelessWidget {
           '/register': (_) => const RegisterPage(),
           '/cloud/add': (_) => const CloudAddPage(),
           '/cloud/files': (_) => const CloudFilesPage(),
+          '/cloud/search': (_) => const CloudSearchPage(),
           '/transfer/create': (_) => const TransferCreatePage(),
           '/transfer/detail': (_) => const TransferDetailPage(),
           '/sync/create': (_) => const SyncCreatePage(),
