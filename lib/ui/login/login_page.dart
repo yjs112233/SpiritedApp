@@ -1,10 +1,10 @@
-/// 登录页 v3.1（2026-11-24 三次优化）
+/// 登录页 v4（2026-12-10 视觉重做，登录逻辑未变）
 ///
-/// 布局：品牌区（缩小+略偏上）占据渐变背景层；表单起为白色悬浮卡片
-/// （四角圆角+柔光投影、四周留白）浮于背景之上，形成前后两层层次，
-/// 底部留白与品牌区间隙均衡。卡内顺序：表单→协议→其他登录方式（最底）。
+/// 布局：整页淡蓝氛围渐变 + 柔光；品牌区左对齐（logo 底座 + 「欢迎使用 / QianClouds」
+/// 大字标 + slogan），表单为白色大圆角悬浮卡片沉底。
+/// 卡内顺序：模式标题/说明 → 输入框 → 协议 → 主按钮 → 其他登录方式（胶囊入口）。
+/// 输入框为浅灰填充无描边（聚焦主色描边），「获取验证码」内嵌在验证码输入框尾部。
 /// 小屏/键盘弹起时品牌区 FittedBox 等比缩小、整页可滚动，不溢出不遮挡。
-/// 视觉：顶部柔光渐变+气泡背景、渐变字标、渐变主按钮、立体圆形入口图标。
 ///
 /// - 默认手机号验证码登录（新号自动创建账户），底部「其他登录方式」切换 密码/微信
 /// - 人机验证为 AJ-Captcha 点选文字：点「获取验证码」弹底部「安全验证」面板，
@@ -30,11 +30,13 @@ import '../shell.dart';
 enum _LoginMode { sms, password }
 
 // ---- 设计令牌（本页专用） ----
-const Color _inkBorder = Color(0xFFE4E9F4); // 输入框描边
-const Color _inkBorderSoft = Color(0xFFEEF1F7); // 白底圆形入口描边
+const Color _inkBorder = Color(0xFFE4E9F4); // 描边（返回按钮/胶囊入口/验证块）
+const Color _fieldFill = Color(0xFFF4F6FB); // 输入框填充
+const Color _titleInk = Color(0xFF1D2233); // 标题墨色（与 Tab 页 kTabInk 同值）
 const Color _gradStart = Color(0xFF3D6BF0); // 品牌渐变起点（深）
 const Color _gradEnd = Color(0xFF6D9AFF); // 品牌渐变终点（浅）
-const Color _bgTint = Color(0xFFE9F0FF); // 顶部背景色
+const Color _bgTop = Color(0xFFDDE7FF); // 背景渐变顶部
+const Color _bgBottom = Color(0xFFF5F7FC); // 背景渐变底部
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -261,12 +263,12 @@ class _LoginPageState extends State<LoginPage> {
     }
   }
 
-  // ============ 布局：品牌区弹性居中，表单区沉底 ============
+  // ============ 布局：品牌区弹性撑开，表单卡片沉底 ============
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: _bgBottom,
       body: Stack(
         children: [
           Positioned.fill(child: LoginBackdrop.buildBackground()),
@@ -296,36 +298,65 @@ class _LoginPageState extends State<LoginPage> {
     );
   }
 
-  /// 底部区：白色悬浮卡片（四角圆角+柔光投影、左右与底部留白）承载
-  /// 表单→协议→其他方式，与渐变背景形成前后两层层次；
-  /// 不贴底，底部留白与品牌区/卡片间隙均衡
+  /// 底部区：白色悬浮卡片承载 标题 → 输入 → 协议 → 主按钮 → 其他方式
   Widget _buildBottomZone() {
+    final isSms = _mode == _LoginMode.sms;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 22),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
       child: Container(
         decoration: BoxDecoration(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(28),
           boxShadow: [
             BoxShadow(
-              color: const Color(0xFF4C7DFF).withValues(alpha: 0.12),
-              blurRadius: 24,
-              offset: const Offset(0, 8),
+              color: const Color(0xFF1F3A8A).withValues(alpha: 0.10),
+              blurRadius: 32,
+              offset: const Offset(0, 12),
             ),
           ],
         ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 24, 24, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (_mode == _LoginMode.sms) _buildSmsForm() else _buildPasswordForm(),
-              const SizedBox(height: 14),
-              _buildAgreement(),
-              const SizedBox(height: 24),
-              _buildOtherMethods(),
-            ],
-          ),
+        padding: const EdgeInsets.fromLTRB(22, 26, 22, 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // 模式标题 + 说明（切换模式时淡入）
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 200),
+              layoutBuilder: (current, previous) => Stack(
+                alignment: Alignment.topLeft,
+                children: [...previous, if (current != null) current],
+              ),
+              child: Column(
+                key: ValueKey(_mode),
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    isSms ? '手机号登录' : '密码登录',
+                    style: const TextStyle(
+                      fontSize: 21,
+                      height: 1.25,
+                      fontWeight: FontWeight.w800,
+                      color: _titleInk,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    isSms ? '未注册的手机号验证后将自动创建账户' : '使用手机号或邮箱与密码登录',
+                    style: const TextStyle(fontSize: 12.5, height: 1.3, color: AppColors.textWeak),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 22),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOut,
+              alignment: Alignment.topCenter,
+              child: isSms ? _buildSmsForm() : _buildPasswordForm(),
+            ),
+            const SizedBox(height: 22),
+            _buildOtherMethods(),
+          ],
         ),
       ),
     );
@@ -341,60 +372,55 @@ class _LoginPageState extends State<LoginPage> {
           controller: _phoneCtrl,
           focusNode: _phoneFocus,
           hint: '请输入手机号',
-          icon: Icons.phone_iphone_outlined,
+          icon: Icons.phone_iphone_rounded,
           keyboardType: TextInputType.phone,
           maxLength: 11,
           formatters: [FilteringTextInputFormatter.digitsOnly],
         ),
-        const SizedBox(height: 14),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(
-              child: _textField(
-                controller: _codeCtrl,
-                hint: '请输入验证码',
-                icon: Icons.sms_outlined,
-                keyboardType: TextInputType.number,
-                maxLength: 6,
-                formatters: [FilteringTextInputFormatter.digitsOnly],
-              ),
-            ),
-            const SizedBox(width: 12),
-            _sendCodeButton(),
-          ],
+        const SizedBox(height: 12),
+        _textField(
+          controller: _codeCtrl,
+          hint: '请输入验证码',
+          icon: Icons.shield_outlined,
+          keyboardType: TextInputType.number,
+          maxLength: 6,
+          formatters: [FilteringTextInputFormatter.digitsOnly],
+          suffix: _sendCodeButton(),
         ),
-        const SizedBox(height: 30),
+        const SizedBox(height: 10),
+        _buildAgreement(),
+        const SizedBox(height: 14),
         GradientButton(
           text: '登录 / 注册',
-          enabled: !_loging,
+          loading: _loging,
           onTap: _confirmSmsLogin,
         ),
       ],
     );
   }
 
+  /// 「获取验证码」：内嵌在验证码输入框尾部（竖线分隔 + 文字按钮），倒计时中置灰
   Widget _sendCodeButton() {
     final busy = _countdown > 0;
     return GestureDetector(
       onTap: busy ? null : _sendLoginCode,
-      child: Container(
-        height: 48,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        decoration: BoxDecoration(
-          color: busy ? const Color(0xFFF0F2F8) : AppColors.primaryLight,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Center(
-          child: Text(
-            _countdown > 0 ? '${_countdown}s后重发' : '获取验证码',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: busy ? AppColors.textWeak : AppColors.primary,
+      behavior: HitTestBehavior.opaque,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(width: 1, height: 16, color: const Color(0xFFDCE1EC)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 0, 16, 0),
+            child: Text(
+              busy ? '${_countdown}s 后重发' : '获取验证码',
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: busy ? AppColors.textWeak : AppColors.primary,
+              ),
             ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -408,32 +434,34 @@ class _LoginPageState extends State<LoginPage> {
         _textField(
           controller: _accountCtrl,
           hint: '手机号或邮箱',
-          icon: Icons.person_outline,
+          icon: Icons.person_outline_rounded,
           keyboardType: TextInputType.emailAddress,
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 12),
         _textField(
           controller: _passwordCtrl,
           hint: '密码（至少 8 位）',
-          icon: Icons.lock_outline,
+          icon: Icons.lock_outline_rounded,
           obscure: !_pwdVisible,
           suffix: IconButton(
             icon: Icon(
               _pwdVisible ? Icons.visibility_outlined : Icons.visibility_off_outlined,
-              size: 18,
+              size: 19,
               color: AppColors.textWeak,
             ),
             onPressed: () => setState(() => _pwdVisible = !_pwdVisible),
           ),
         ),
         if (_captchaNeed) ...[
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           _buildCaptchaRow(),
         ],
-        const SizedBox(height: 30),
+        const SizedBox(height: 10),
+        _buildAgreement(),
+        const SizedBox(height: 14),
         GradientButton(
-          text: '登 录',
-          enabled: !_loging,
+          text: '登录',
+          loading: _loging,
           onTap: _confirmAccountLogin,
         ),
         const SizedBox(height: 14),
@@ -441,9 +469,18 @@ class _LoginPageState extends State<LoginPage> {
         Center(
           child: GestureDetector(
             onTap: () => Navigator.pushNamed(context, '/register'),
-            child: const Text(
-              '还没有账号？点此立即注册',
-              style: TextStyle(fontSize: 13, color: AppColors.primary),
+            behavior: HitTestBehavior.opaque,
+            child: const Text.rich(
+              TextSpan(
+                text: '还没有账号？',
+                style: TextStyle(fontSize: 13, color: AppColors.textWeak),
+                children: [
+                  TextSpan(
+                    text: '立即注册',
+                    style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -458,11 +495,11 @@ class _LoginPageState extends State<LoginPage> {
       onTap: _verifyCaptcha,
       behavior: HitTestBehavior.opaque,
       child: Container(
-        height: 48,
+        height: 52,
         padding: const EdgeInsets.symmetric(horizontal: 14),
         decoration: BoxDecoration(
           color: verified ? AppColors.successSoft : Colors.white,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(14),
           border: Border.all(color: verified ? AppColors.success : _inkBorder),
         ),
         child: Row(
@@ -473,13 +510,19 @@ class _LoginPageState extends State<LoginPage> {
               color: verified ? AppColors.success : AppColors.textWeak,
             ),
             const SizedBox(width: 10),
-            Text(
-              verified ? '已完成安全验证，点击可重新验证' : '点击完成安全验证',
-              style: TextStyle(
-                fontSize: 14,
-                color: verified ? AppColors.success : AppColors.textSub,
+            Expanded(
+              child: Text(
+                verified ? '已完成安全验证，点击可重新验证' : '点击完成安全验证',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 14,
+                  color: verified ? AppColors.success : AppColors.textSub,
+                ),
               ),
             ),
+            if (!verified)
+              const Icon(Icons.chevron_right_rounded, size: 20, color: AppColors.textWeak),
           ],
         ),
       ),
@@ -490,42 +533,45 @@ class _LoginPageState extends State<LoginPage> {
 
   Widget _buildOtherMethods() {
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
           children: [
-            const Expanded(child: Divider(color: AppColors.border)),
+            const Expanded(child: Divider(color: _inkBorder)),
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 12),
               child: Text('其他登录方式',
                   style: TextStyle(fontSize: 12, color: AppColors.textWeak)),
             ),
-            const Expanded(child: Divider(color: AppColors.border)),
+            const Expanded(child: Divider(color: _inkBorder)),
           ],
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 16),
         Row(
-          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            if (_mode != _LoginMode.sms) ...[
-              _methodEntry(
-                icon: Icons.sms_outlined,
-                label: '短信登录',
-                onTap: () => _switchMode(_LoginMode.sms),
+            if (_mode != _LoginMode.sms)
+              Expanded(
+                child: _methodEntry(
+                  icon: Icons.sms_outlined,
+                  label: '短信登录',
+                  onTap: () => _switchMode(_LoginMode.sms),
+                ),
               ),
-              const SizedBox(width: 44),
-            ],
-            if (_mode != _LoginMode.password) ...[
-              _methodEntry(
-                icon: Icons.lock_outline,
-                label: '密码登录',
-                onTap: () => _switchMode(_LoginMode.password),
+            if (_mode != _LoginMode.password)
+              Expanded(
+                child: _methodEntry(
+                  icon: Icons.lock_outline_rounded,
+                  label: '密码登录',
+                  onTap: () => _switchMode(_LoginMode.password),
+                ),
               ),
-              const SizedBox(width: 44),
-            ],
-            _methodEntry(
-              asset: 'assets/images/wechatLogo.png',
-              label: '微信登录',
-              onTap: _handleWxLogin,
+            const SizedBox(width: 12),
+            Expanded(
+              child: _methodEntry(
+                asset: 'assets/images/wechatLogo.png',
+                label: '微信登录',
+                onTap: _handleWxLogin,
+              ),
             ),
           ],
         ),
@@ -533,93 +579,95 @@ class _LoginPageState extends State<LoginPage> {
     );
   }
 
-  /// 入口图标：品牌渐变立体圆 + 白色图标；微信为白色圆 + 原色 logo（品牌绿自带辨识度）
+  /// 入口胶囊：白底细描边，图标 + 文案横排（微信用原色 logo，自带辨识度）
   Widget _methodEntry({
     IconData? icon,
     String? asset,
     required String label,
     required VoidCallback onTap,
   }) {
-    final isWechat = asset != null;
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 52,
-            height: 52,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: isWechat ? Colors.white : null,
-              gradient: isWechat
-                  ? null
-                  : const LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [_gradEnd, _gradStart],
-                    ),
-              border: isWechat ? Border.all(color: _inkBorderSoft) : null,
-              boxShadow: [
-                BoxShadow(
-                  color: (isWechat ? const Color(0xFF07C160) : _gradStart)
-                      .withValues(alpha: 0.24),
-                  blurRadius: 10,
-                  offset: const Offset(0, 4),
+    return Material(
+      color: Colors.white,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: _inkBorder),
+      ),
+      child: InkWell(
+        onTap: onTap,
+        child: SizedBox(
+          height: 46,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (asset != null)
+                Image.asset(asset, width: 20, height: 20, fit: BoxFit.contain)
+              else
+                Icon(icon, size: 18, color: AppColors.primary),
+              const SizedBox(width: 8),
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: _titleInk,
                 ),
-              ],
-            ),
-            child: isWechat
-                ? Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Image.asset(asset, fit: BoxFit.contain),
-                  )
-                : Icon(icon, size: 22, color: Colors.white),
+              ),
+            ],
           ),
-          const SizedBox(height: 7),
-          Text(label, style: const TextStyle(fontSize: 11, color: AppColors.textSub)),
-        ],
+        ),
       ),
     );
   }
 
   // ============ 协议 ============
 
+  /// 协议行：勾选图标与「我已阅读并同意」整体可点（扩大命中区），协议名单独跳转
   Widget _buildAgreement() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        alignment: WrapAlignment.center,
-        children: [
-          GestureDetector(
-            onTap: _toggleAgree,
-            child: Icon(
-              _agreed ? Icons.check_circle : Icons.radio_button_unchecked,
-              size: 16,
-              color: _agreed ? AppColors.primary : AppColors.textWeak,
+    return Row(
+      children: [
+        GestureDetector(
+          onTap: _toggleAgree,
+          behavior: HitTestBehavior.opaque,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  _agreed ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+                  size: 18,
+                  color: _agreed ? AppColors.primary : AppColors.btnDisabled,
+                ),
+                const SizedBox(width: 6),
+                const Text('我已阅读并同意',
+                    style: TextStyle(fontSize: 12.5, color: AppColors.textSub)),
+              ],
             ),
           ),
-          const SizedBox(width: 5),
-          const Text('未注册的手机号验证后将自动创建账户',
-              style: TextStyle(fontSize: 11, color: AppColors.textWeak)),
-          const Text('，登录即代表同意',
-              style: TextStyle(fontSize: 11, color: AppColors.textWeak)),
-          GestureDetector(
-            onTap: _viewAgreement,
-            child: const Text(
+        ),
+        GestureDetector(
+          onTap: _viewAgreement,
+          behavior: HitTestBehavior.opaque,
+          child: const Padding(
+            padding: EdgeInsets.symmetric(vertical: 8),
+            child: Text(
               '《用户协议》',
-              style: TextStyle(fontSize: 11, color: AppColors.primary),
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: AppColors.primary,
+              ),
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
   // ============ 通用输入 ============
 
+  /// 输入框：浅灰填充、无描边，聚焦时主色描边
   Widget _textField({
     required TextEditingController controller,
     required String hint,
@@ -632,7 +680,7 @@ class _LoginPageState extends State<LoginPage> {
     FocusNode? focusNode,
   }) {
     OutlineInputBorder border(Color c, [double w = 1]) => OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide(color: c, width: w),
         );
     return TextField(
@@ -642,52 +690,72 @@ class _LoginPageState extends State<LoginPage> {
       keyboardType: keyboardType,
       maxLength: maxLength,
       inputFormatters: formatters,
-      style: const TextStyle(fontSize: 15, color: AppColors.textMain),
+      style: const TextStyle(
+        fontSize: 15.5,
+        fontWeight: FontWeight.w500,
+        color: AppColors.textMain,
+      ),
       decoration: InputDecoration(
         hintText: hint,
-        hintStyle: const TextStyle(fontSize: 14, color: AppColors.textWeak),
+        hintStyle: const TextStyle(
+          fontSize: 14.5,
+          fontWeight: FontWeight.w400,
+          color: AppColors.textWeak,
+        ),
         filled: true,
-        fillColor: Colors.white,
+        fillColor: _fieldFill,
         isDense: true,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 17),
         prefixIcon: icon == null ? null : Icon(icon, size: 20, color: AppColors.textWeak),
-        prefixIconConstraints: const BoxConstraints(minWidth: 44, minHeight: 20),
+        prefixIconConstraints: const BoxConstraints(minWidth: 46, minHeight: 20),
         suffixIcon: suffix,
         counterText: '',
-        enabledBorder: border(_inkBorder),
-        focusedBorder: border(AppColors.primary, 1.2),
+        border: border(Colors.transparent),
+        enabledBorder: border(Colors.transparent),
+        focusedBorder: border(AppColors.primary, 1.4),
       ),
     );
   }
 }
 
-/// 品牌渐变主按钮（带柔光投影）
+/// 品牌渐变主按钮（高 52、圆角 16、柔光投影）
+///
+/// [loading] 为 true 时保留渐变并显示转圈、屏蔽点击；[enabled] 为 false 时置灰。
 class GradientButton extends StatelessWidget {
   const GradientButton({
     super.key,
     required this.text,
     required this.onTap,
     this.enabled = true,
+    this.loading = false,
   });
 
   final String text;
   final VoidCallback onTap;
   final bool enabled;
+  final bool loading;
 
   @override
   Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(16);
     return Container(
-      height: 48,
+      height: 52,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(24),
-        gradient: enabled ? const LinearGradient(colors: [_gradStart, _gradEnd]) : null,
+        borderRadius: radius,
+        gradient: enabled
+            ? const LinearGradient(
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+                colors: [_gradStart, _gradEnd],
+              )
+            : null,
         color: enabled ? null : AppColors.btnDisabled,
         boxShadow: enabled
             ? [
                 BoxShadow(
-                  color: _gradStart.withValues(alpha: 0.32),
-                  blurRadius: 12,
-                  offset: const Offset(0, 5),
+                  color: _gradStart.withValues(alpha: 0.30),
+                  blurRadius: 16,
+                  offset: const Offset(0, 8),
                 ),
               ]
             : null,
@@ -695,18 +763,29 @@ class GradientButton extends StatelessWidget {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          borderRadius: BorderRadius.circular(24),
-          onTap: enabled ? onTap : null,
-          child: Center(
-            child: Text(
-              text,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 2,
+          borderRadius: radius,
+          onTap: enabled && !loading ? onTap : null,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (loading) ...[
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                ),
+                const SizedBox(width: 10),
+              ],
+              Text(
+                text,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1,
+                ),
               ),
-            ),
+            ],
           ),
         ),
       ),
@@ -714,108 +793,131 @@ class GradientButton extends StatelessWidget {
   }
 }
 
-/// 登录/注册页共用的品牌层背景（顶部返回栏 + 品牌区 + 柔光渐变气泡）
+/// 登录/注册页共用的品牌层背景（顶部返回栏 + 品牌区 + 氛围渐变柔光）
 class LoginBackdrop {
   LoginBackdrop._();
 
-  /// 顶部背景装饰：柔光渐变 + 低透明度圆形气泡（固定不随滚动）
+  /// 整页背景：自上而下的淡蓝氛围渐变 + 两处径向柔光（固定不随滚动）
   static Widget buildBackground() {
-    Widget blob(double size, Color color) {
+    Widget glow(double size, Color color) {
       return Container(
         width: size,
         height: size,
-        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: RadialGradient(colors: [color, color.withValues(alpha: 0)]),
+        ),
       );
     }
 
-    return Column(
+    return Stack(
       children: [
-        Expanded(
-          flex: 5,
-          child: Stack(
-            children: [
-              const DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [_bgTint, Color(0x00E9F0FF)],
-                  ),
-                ),
-                child: SizedBox.expand(),
+        const Positioned.fill(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: [0, 0.62],
+                colors: [_bgTop, _bgBottom],
               ),
-              Positioned(top: -46, right: -42, child: blob(150, const Color(0xFF4C7DFF).withValues(alpha: 0.07))),
-              Positioned(top: 96, left: -56, child: blob(190, const Color(0xFF6D9AFF).withValues(alpha: 0.08))),
-              Positioned(top: 30, left: 90, child: blob(26, const Color(0xFF4C7DFF).withValues(alpha: 0.10))),
-              Positioned(top: 170, right: 70, child: blob(18, const Color(0xFF3D6BF0).withValues(alpha: 0.10))),
-            ],
+            ),
           ),
         ),
-        const Expanded(flex: 6, child: SizedBox()),
+        Positioned(
+          top: -120,
+          right: -110,
+          child: glow(340, const Color(0xFF6D9AFF).withValues(alpha: 0.38)),
+        ),
+        Positioned(
+          top: 150,
+          left: -150,
+          child: glow(300, Colors.white.withValues(alpha: 0.85)),
+        ),
       ],
     );
   }
 
   /// 顶部返回按钮：清空路由栈进入（退出登录/401）时无上级页面则不显示
   static Widget buildTopBar(BuildContext context) {
-    if (!Navigator.of(context).canPop()) return const SizedBox(height: 42);
+    if (!Navigator.of(context).canPop()) return const SizedBox(height: 46);
     return Align(
       alignment: Alignment.centerLeft,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
-        child: GestureDetector(
-          onTap: () => Navigator.pop(context),
-          child: Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: Colors.white,
-              shape: BoxShape.circle,
-              border: Border.all(color: _inkBorder),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF4C7DFF).withValues(alpha: 0.10),
-                  blurRadius: 10,
-                  offset: const Offset(0, 3),
-                ),
-              ],
+        child: Material(
+          color: Colors.white.withValues(alpha: 0.9),
+          shape: const CircleBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => Navigator.pop(context),
+            child: const SizedBox(
+              width: 40,
+              height: 40,
+              child: Icon(Icons.arrow_back_ios_new_rounded, size: 16, color: _titleInk),
             ),
-            child: const Icon(Icons.arrow_back_ios_new,
-                size: 15, color: AppColors.textSub),
           ),
         ),
       ),
     );
   }
 
-  /// 品牌区：logo + 渐变字标 + slogan（略偏上；空间不足时等比缩小防重叠）
+  /// 品牌区：左对齐 —— logo 白色底座 + 「欢迎使用 / QianClouds」大字标 + slogan
+  /// （垂直略偏下贴近表单卡片；空间不足时等比缩小防重叠）
   static Widget buildBrandZone() {
     return Align(
-      alignment: const Alignment(0, -0.45),
+      alignment: const Alignment(-1, 0.35),
       child: FittedBox(
         fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 12),
+          padding: const EdgeInsets.fromLTRB(28, 12, 28, 22),
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Image.asset('assets/images/logo0.png', width: 88),
-              const SizedBox(height: 14),
-              // 渐变字标：ShaderMask 用品牌渐变填充笔画
-              ShaderMask(
-                shaderCallback: (bounds) => const LinearGradient(
-                  begin: Alignment.centerLeft,
-                  end: Alignment.centerRight,
-                  colors: [_gradStart, _gradEnd],
-                ).createShader(bounds),
-                child: const Text(
-                  'QianClouds',
-                  style: TextStyle(
-                    fontSize: 21,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.2,
-                    color: Colors.white, // 被 shader 替换，仅占位
-                    fontFeatures: [],
+              Container(
+                width: 68,
+                height: 68,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(22),
+                  boxShadow: [
+                    BoxShadow(
+                      color: _gradStart.withValues(alpha: 0.16),
+                      blurRadius: 20,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+                ),
+                child: Image.asset('assets/images/logo0.png', fit: BoxFit.contain),
+              ),
+              const SizedBox(height: 22),
+              const Text(
+                '欢迎使用',
+                style: TextStyle(
+                  fontSize: 15,
+                  height: 1.2,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textSub,
+                  letterSpacing: 1,
+                ),
+              ),
+              const SizedBox(height: 2),
+              // 字标：Qian 墨色 + Clouds 品牌蓝（数字/拉丁专用字体）
+              Text.rich(
+                TextSpan(
+                  text: 'Qian',
+                  children: const [
+                    TextSpan(text: 'Clouds', style: TextStyle(color: AppColors.primary)),
+                  ],
+                  style: AppText.num(
+                    42,
+                    color: _titleInk,
+                    weight: FontWeight.w700,
+                    height: 1.15,
+                    letterSpacing: 0.5,
                   ),
                 ),
               ),
@@ -823,9 +925,10 @@ class LoginBackdrop {
               const Text(
                 '让多云数据更安全、更自由',
                 style: TextStyle(
-                  fontSize: 12,
-                  color: AppColors.textWeak,
-                  letterSpacing: 4,
+                  fontSize: 13.5,
+                  height: 1.3,
+                  color: AppColors.textSub,
+                  letterSpacing: 1.5,
                 ),
               ),
             ],

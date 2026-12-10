@@ -272,15 +272,22 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
   }
 
   /// 配额展示（giftAddSize 字节：-1=无限；对齐 Web fmtSize：≥1TB 用 TB，否则 GB）
-  String _sizeOf(Map<String, dynamic> c) {
-    final size = _num(c['giftAddSize']);
-    if (size == null) return '';
-    if (size == -1) return '无限';
-    if (size <= 0) return '';
+  ///
+  /// [times] 为购买份数：按量卡在权益栏展示「单份配额 × 份数」的总配额。
+  String _sizeOf(Map<String, dynamic> c, {int times = 1}) {
+    final unit = _num(c['giftAddSize']);
+    if (unit == null) return '';
+    if (unit == -1) return '无限';
+    if (unit <= 0) return '';
+    final size = unit * times;
     final tb = size / 1024 / 1024 / 1024 / 1024;
     if (tb >= 1) return '${_fmtYuan(double.parse(tb.toStringAsFixed(2)))}TB';
     return '${(size / 1024 / 1024 / 1024).round()}GB';
   }
+
+  /// 选中卡当前生效的购买份数（仅展示份数步进的按量卡取 _multiNum，其余恒为 1）
+  int _activeTimes(Map<String, dynamic> c) =>
+      _multiStepperVisible(c) ? _multiNum : 1;
 
   /// 有效期文案（免费卡固定「每月」；超 10 年视为终身）
   String _timeOf(Map<String, dynamic> c) {
@@ -551,7 +558,7 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
     return Column(
       children: [
         SizedBox(
-          height: 276,
+          height: 240,
           child: PageView.builder(
             controller: _pageController,
             itemCount: _cards.length,
@@ -593,7 +600,8 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
   }
 
   /// 套餐卡片（对齐 Tab 页设计语言）：
-  /// 头部图标 + 名称/副标题 + 角标；中部配额大字；底部两枚信息格 + 价格与限时促销。
+  /// 头部图标 + 名称/副标题 + 角标；中部配额大字（按量卡右侧带份数步进）；底部价格与限时促销。
+  /// 有效期/最高速度不在卡内重复，统一由下方「本套餐权益」展示。
   /// 选中态：主题色描边 + 彩色投影；非选中：轻微缩小，突出当前卡。
   Widget _buildCard(Map<String, dynamic> card, {required bool active}) {
     final color = _cardColor(card);
@@ -601,7 +609,6 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
     final badge = current ? '当前订阅' : _str(card['badge']);
     final name = _str(card['giftName']);
     final subtitle = _str(card['subtitle']);
-    final speed = _speedOf(card);
     final stepperVisible = _multiStepperVisible(card);
     final upgrade = _upgradeEntry(card);
     final multiBuy = _multiBuyVisible(card);
@@ -699,31 +706,22 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
                       ],
                     ],
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 18),
                   // 配额：b 卡为份数步进，其余为静态大字
-                  const Text('传输配额', style: AppText.overline),
-                  const SizedBox(height: 4),
+                  Text(stepperVisible ? '传输配额 · 可叠加购买' : '传输配额', style: AppText.overline),
+                  const SizedBox(height: 6),
                   if (stepperVisible)
                     _buildSizeStepper(card, color)
                   else
                     Text(
                       _sizeOf(card),
                       style: TextStyle(
-                        fontSize: 30,
+                        fontSize: 34,
                         height: 1.1,
                         fontWeight: FontWeight.w800,
                         color: color,
                       ),
                     ),
-                  const SizedBox(height: 14),
-                  // 信息格：有效期 / 最高速度
-                  Row(
-                    children: [
-                      Expanded(child: _buildMeta('有效期', _timeOf(card))),
-                      const SizedBox(width: 8),
-                      Expanded(child: _buildMeta('最高速度', speed.isEmpty ? '-' : '$speed/s')),
-                    ],
-                  ),
                   const Spacer(),
                   _buildPriceLine(card, multiBuy: multiBuy, upgrade: upgrade),
                   if (showNewUserPromo || endRemain > 0) ...[
@@ -762,64 +760,65 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
     );
   }
 
-  /// 信息格：浅灰底、标签在上、数值在下
-  Widget _buildMeta(String label, String value) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-      decoration: BoxDecoration(
-        color: AppColors.fill,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: const TextStyle(fontSize: 10.5, color: AppColors.textWeak)),
-          const SizedBox(height: 2),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w700,
-              color: kTabInk,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// b 卡配额份数步进（大字「1TB ×N」+ 右侧 ± 圆按钮，N 与价格区联动）
+  /// 按量卡配额行：左侧单份配额大字，右侧胶囊份数步进（− N份 +）。
+  /// N 同时联动卡内价格与下方权益栏的总配额。
   Widget _buildSizeStepper(Map<String, dynamic> card, Color color) {
-    final sizeText = _sizeOf(card);
     return Row(
       children: [
-        Flexible(
-          child: Text(
-            sizeText.isEmpty ? '×$_multiNum' : '$sizeText ×$_multiNum',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 30,
-              height: 1.1,
-              fontWeight: FontWeight.w800,
-              color: color,
+        // 窄屏下大字等比缩小而不截断
+        Expanded(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              _sizeOf(card),
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 34,
+                height: 1.1,
+                fontWeight: FontWeight.w800,
+                color: color,
+              ),
             ),
           ),
         ),
         const SizedBox(width: 8),
-        _stepBtn(Icons.remove_rounded, color, () => _multiStep(-1)),
-        const SizedBox(width: 8),
-        _stepBtn(Icons.add_rounded, color, () => _multiStep(1)),
+        Container(
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _stepBtn(Icons.remove_rounded, color,
+                  _multiNum > 1 ? () => _multiStep(-1) : null),
+              ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 40),
+                child: Text(
+                  '$_multiNum份',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: kTabInk,
+                  ),
+                ),
+              ),
+              _stepBtn(Icons.add_rounded, color,
+                  _multiNum < _kMultiBuyMax ? () => _multiStep(1) : null),
+            ],
+          ),
+        ),
       ],
     );
   }
 
-  /// 步进按钮：30 圆形，浅色底，命中区域完整
-  Widget _stepBtn(IconData icon, Color color, VoidCallback onTap) {
+  /// 步进按钮：30 白底圆形；到达上下限（onTap 为 null）时置灰
+  Widget _stepBtn(IconData icon, Color color, VoidCallback? onTap) {
     return Material(
-      color: color.withValues(alpha: 0.12),
+      color: onTap == null ? Colors.white.withValues(alpha: 0.55) : Colors.white,
       shape: const CircleBorder(),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -827,7 +826,7 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
         child: SizedBox(
           width: 30,
           height: 30,
-          child: Icon(icon, size: 16, color: color),
+          child: Icon(icon, size: 17, color: onTap == null ? AppColors.btnDisabled : color),
         ),
       ),
     );
@@ -910,6 +909,10 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
   Widget _buildBenefitCard() {
     final selected = _cards[_activeIndex];
     final benefits = _extOf(selected);
+    // 按量卡份数联动：总配额 = 单份配额 × 份数
+    final times = _activeTimes(selected);
+    final speed = _speedOf(selected);
+    final color = _cardColor(selected);
 
     return Container(
       decoration: BoxDecoration(
@@ -921,14 +924,29 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('本套餐权益',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: kTabInk)),
+          Row(
+            children: [
+              const Expanded(
+                child: Text('本套餐权益',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: kTabInk)),
+              ),
+              if (times > 1)
+                Text(
+                  '${_sizeOf(selected)} × $times 份',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color),
+                ),
+            ],
+          ),
           const SizedBox(height: 12),
           Row(
             children: [
-              _buildValueItem(_sizeOf(selected), '传输配额'),
+              _buildValueItem(
+                _sizeOf(selected, times: times),
+                times > 1 ? '总传输配额' : '传输配额',
+                highlight: times > 1 ? color : null,
+              ),
               const SizedBox(width: 8),
-              _buildValueItem('${_speedOf(selected)}/s', '最高速度'),
+              _buildValueItem(speed.isEmpty ? '-' : '$speed/s', '最高速度'),
               const SizedBox(width: 8),
               _buildValueItem(_timeOf(selected), '有效期'),
             ],
@@ -999,21 +1017,29 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
     );
   }
 
-  Widget _buildValueItem(String num, String label) {
+  /// 权益数值格；[highlight] 非空时（按量多份）用主题色浅底强调，数值变化带淡入过渡
+  Widget _buildValueItem(String num, String label, {Color? highlight}) {
     return Expanded(
-      child: Container(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
         padding: const EdgeInsets.symmetric(vertical: 10),
         decoration: BoxDecoration(
-          color: AppColors.fill,
+          color: highlight == null ? AppColors.fill : highlight.withValues(alpha: 0.10),
           borderRadius: BorderRadius.circular(14),
         ),
         child: Column(
           children: [
-            Text(num,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                    fontSize: 15, fontWeight: FontWeight.w800, color: kTabInk)),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 180),
+              child: Text(num,
+                  key: ValueKey(num),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: highlight ?? kTabInk)),
+            ),
             const SizedBox(height: 3),
             Text(label, style: const TextStyle(fontSize: 11, color: AppColors.textWeak)),
           ],
