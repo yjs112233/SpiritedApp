@@ -154,7 +154,8 @@ class _SyncListPageState extends State<SyncListPage>
           'filename': it['filename'] ?? '未知文件',
           'dir': it['dir'] == true,
           'isRunning': it['run'] != false,
-          'percent': total == 0 ? 0 : ((stream / total) * 100).floor(),
+          // 百分比保留 2 位小数（先放大取整再回落，避免浮点尾差）
+          'percent': total == 0 ? 0.0 : ((stream / total) * 10000).floor() / 100,
           'sizeText': total > 0 ? Formatters.formatFileSize(total, 1) : '',
         });
       }
@@ -211,11 +212,8 @@ class _SyncListPageState extends State<SyncListPage>
       return '$desc(${progress['totalCount'] ?? 0}项,${Formatters.formatFileSize(progress['totalSize'] ?? 0, 2)})';
     }
     if (status == 'execute') {
-      if (progress != null && progress['rate'] != null) {
-        final speed = progress['speed']?.toString() ?? '0M';
-        return '$desc(${progress['rate']}%,$speed/s)';
-      }
-      return '$desc(0.00%)';
+      // 进度与速度已在运行卡片其他区域展示，状态描述不再追加 (xx%,xx/s)
+      return desc;
     }
     if (status == 'relax') {
       const prefix = '下次同步时间：';
@@ -759,7 +757,7 @@ class _SyncListPageState extends State<SyncListPage>
                       ),
                     ),
                     Text(
-                      '${it['sizeText']} ${it['percent']}%',
+                      '${it['sizeText']} ${(it['percent'] as num?)?.toStringAsFixed(2) ?? '0.00'}%',
                       style: const TextStyle(fontSize: 11, color: AppColors.textWeak),
                     ),
                   ],
@@ -872,7 +870,7 @@ class _SyncListPageState extends State<SyncListPage>
                               textBaseline: TextBaseline.alphabetic,
                               children: [
                                 Text(
-                                  percent >= 100 ? '100' : percent.toStringAsFixed(percent < 10 ? 1 : 0),
+                                  percent.clamp(0.0, 100.0).toStringAsFixed(2),
                                   style: AppText.num(19, color: kTabInk, weight: FontWeight.w700, height: 1.0),
                                 ),
                                 Text('%', style: AppText.num(10, color: _violet, height: 1.0)),
@@ -886,31 +884,38 @@ class _SyncListPageState extends State<SyncListPage>
                               color: _violet,
                             ),
                     ),
-                    const SizedBox(width: 14),
+                    const SizedBox(width: 16),
+                    // 速度 / 富化状态（右）：相对圆环垂直居中——
+                    // execute 时速度为主信息、状态描述为辅（小一号）；
+                    // 比对/准备阶段状态描述是唯一信息（放大一号），避免右侧过空
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           if (isExecute && speed.isNotEmpty) ...[
                             Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                const Icon(Icons.bolt_rounded, size: 16, color: _violet),
-                                const SizedBox(width: 1),
-                                Text('$speed/s', style: AppText.num(18, color: _violet)),
+                                const Icon(Icons.bolt_rounded, size: 17, color: _violet),
+                                const SizedBox(width: 2),
+                                Text('$speed/s', style: AppText.num(19, color: _violet)),
                               ],
                             ),
-                            const SizedBox(height: 3),
+                            const SizedBox(height: 5),
                           ],
-                          // 富化状态（比对项数/同步进度等，无则回落创建时间）
                           Text(
                             statusText.isNotEmpty
                                 ? statusText
                                 : Formatters.formatDateTime(task['createTimeTs'] ?? task['createTime']),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12, height: 1.4, color: AppColors.textSub),
+                            style: TextStyle(
+                              fontSize: isExecute ? 12 : 13,
+                              height: 1.45,
+                              color: AppColors.textSub,
+                            ),
                           ),
                         ],
                       ),

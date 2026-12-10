@@ -377,7 +377,8 @@ class _TransferListPageState extends State<TransferListPage>
           'filename': it['filename'] ?? '未知文件',
           'dir': it['dir'] == true,
           'isRunning': it['run'] != false,
-          'percent': itTotal == 0 ? 0 : ((itStream / itTotal) * 100).floor(),
+          // 百分比保留 2 位小数（先放大取整再回落，避免浮点尾差）
+          'percent': itTotal == 0 ? 0.0 : ((itStream / itTotal) * 10000).floor() / 100,
           'sizeText': itTotal > 0 ? Formatters.formatFileSize(itTotal, 1) : '',
           // 双段相位（对齐 Web TransferDetails）：后端 stream=(下载+上传)/2，
           // r<0.5 下载中；r≈0.5 校验窗口（哈希/秒传）；r>0.5 上传中
@@ -765,7 +766,7 @@ class _TransferListPageState extends State<TransferListPage>
                 Expanded(
                   child: Text(
                     isRunning
-                        ? '${percent.toStringAsFixed(1)}%${_speedText(task['speed'])}'
+                        ? '${percent.toStringAsFixed(2)}%${_speedText(task['speed'])}'
                         : '排队等待中...',
                     style: const TextStyle(fontSize: 12, color: AppColors.primary),
                   ),
@@ -965,7 +966,7 @@ class _TransferListPageState extends State<TransferListPage>
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Text(
-                      percent.toStringAsFixed(1),
+                      percent.toStringAsFixed(2),
                       style: AppText.num(38, color: kTabInk, weight: FontWeight.w700, height: 1.0),
                     ),
                     Padding(
@@ -1162,14 +1163,16 @@ class _TransferListPageState extends State<TransferListPage>
     if (total < 10 * 1024 * 1024) return null;
     final r = total == 0 ? 0.0 : ((it['stream'] as num?)?.toDouble() ?? 0) / total;
     if (r > 0.5) {
-      final pct = (((r - 0.5) * 200).floor()).clamp(0, 100);
-      return _miniBadge('$pct%', Icons.arrow_upward, AppColors.success);
+      // 上传相位百分比保留 2 位小数
+      final pct = ((r - 0.5) * 200).clamp(0.0, 100.0);
+      return _miniBadge('${pct.toStringAsFixed(2)}%', Icons.arrow_upward, AppColors.success);
     }
     if (r >= 0.4995) {
       return _miniBadge('校验中', Icons.hourglass_empty, AppColors.warning);
     }
-    final pct = ((r * 200).floor()).clamp(0, 99);
-    return _miniBadge('$pct%', Icons.arrow_downward, AppColors.primary);
+    // 下载相位百分比保留 2 位小数
+    final pct = (r * 200).clamp(0.0, 99.0);
+    return _miniBadge('${pct.toStringAsFixed(2)}%', Icons.arrow_downward, AppColors.primary);
   }
 
   Widget _miniBadge(String text, IconData icon, Color color) {

@@ -17,9 +17,6 @@ import '../../utils/formatters.dart';
 import '../../widgets/common.dart';
 import '../../widgets/timer_plans.dart';
 
-// 百度网盘作为目标盘的可写路径限制（与 Web 端 baiduPath 一致）
-const String _kBaiduPathPrefix = '/apps/QianClouds';
-
 class SyncCreatePage extends StatefulWidget {
   const SyncCreatePage({super.key});
 
@@ -62,6 +59,8 @@ class _SyncCreatePageState extends State<SyncCreatePage> {
   // ===== 创建 =====
   String _taskName = '';
   bool _executeNow = true;
+  // 同步模式（当前仅单向同步，默认选中；为后期双向/镜像等模式扩展预留）
+  String _syncMode = 'oneway';
   List<Map<String, dynamic>> _plans = [];
   bool _submitting = false;
   final _nameController = TextEditingController();
@@ -264,10 +263,6 @@ class _SyncCreatePageState extends State<SyncCreatePage> {
       _destSelectedFolderName = '';
       _destItems = [];
     });
-    // 与 Web 一致：百度目标引导进入「我的应用数据」
-    if (drive['driveType'] == 'baidu') {
-      Toast.show('百度网盘目标请进入「我的应用数据/QianClouds」选择');
-    }
     _loadDestItems();
   }
 
@@ -288,15 +283,50 @@ class _SyncCreatePageState extends State<SyncCreatePage> {
         _destItems = items;
         _loadingItems = false;
       });
+      // 百度作为目标：根目录自动跳进「我的应用数据」，/apps 层自动选中指定文件夹（与传输创建一致）
+      if (_destDriveType == 'baidu') {
+        _baiduDestAutoNav(items);
+      }
     } catch (e) {
       setState(() => _loadingItems = false);
       Toast.show(e is ApiException ? e.message : '文件夹加载失败');
     }
   }
 
+  /// 百度目标允许的路径前缀（与传输创建 / Web baiduPath 口径一致）
+  bool _isBaiduDestPath(String path) =>
+      path.startsWith('/apps/QianClouds') || path.startsWith('/apps/小迈千云');
+
+  /// 百度作为目标的自动导航（与传输创建一致）：
+  /// - 根目录列表 → 自动进入「我的应用数据」（根目录不可停留，含面包屑点回根目录的场景）
+  /// - /apps 层列表 → 自动选中 pathDisplay == /apps/QianClouds 的指定文件夹
+  void _baiduDestAutoNav(List<Map<String, dynamic>> items) {
+    if (items.isEmpty) return;
+    if (_destFolderId == 'myroot') {
+      final apps = items.where((it) => it['name'] == '我的应用数据').toList();
+      if (apps.isNotEmpty) {
+        _openDestFolder(apps[0]);
+      }
+      return;
+    }
+    final firstPath = items[0]['pathDisplay']?.toString() ?? '';
+    if (firstPath.startsWith('/apps/')) {
+      final target = items.where((it) => it['pathDisplay'] == '/apps/QianClouds').toList();
+      if (target.isNotEmpty) {
+        _selectDestFolder(target[0]);
+      }
+    }
+  }
+
   void _selectDestFolder(Map<String, dynamic> item) {
-    _destSelectedPathDisplay = item['pathDisplay']?.toString() ?? '';
+    final path = item['pathDisplay']?.toString() ?? '';
+    // 百度目标：非指定文件夹不可选（与传输创建一致）
+    if (_destDriveType == 'baidu' && !_isBaiduDestPath(path)) {
+      Toast.show('只能选择" /我的应用数据/QianClouds "文件夹及子项');
+      return;
+    }
     setState(() {
+      _destSelectedPathDisplay = path;
       _destSelectedFolderId = item['id'].toString();
       _destSelectedFolderName = item['name']?.toString() ?? '';
       for (final it in _destItems) {
@@ -368,7 +398,7 @@ class _SyncCreatePageState extends State<SyncCreatePage> {
       } else if (_destRouteList.isNotEmpty) {
         pathDisplay = _destRouteList.last['pathDisplay']?.toString() ?? '';
       }
-      if (pathDisplay.isEmpty || !pathDisplay.startsWith(_kBaiduPathPrefix)) {
+      if (pathDisplay.isEmpty || !_isBaiduDestPath(pathDisplay)) {
         _showBaiduRootTip();
         return;
       }
@@ -550,8 +580,13 @@ class _SyncCreatePageState extends State<SyncCreatePage> {
   }
 
   void _goBack() {
-    // 浏览模式：先退回云盘列表
+    // 源浏览：子目录时返回=回上一层（与云存储文件管理器口径一致），
+    // 根目录才退回云盘列表
     if (_step == 1 && _sourceSelected) {
+      if (_routeList.length > 1) {
+        _openSourceRoute(_routeList[_routeList.length - 2]);
+        return;
+      }
       setState(() {
         _sourceSelected = false;
         _sourceFolderId = '';
@@ -560,7 +595,12 @@ class _SyncCreatePageState extends State<SyncCreatePage> {
       });
       return;
     }
+    // 目标浏览：同上
     if (_step == 2 && _destSelected) {
+      if (_destRouteList.length > 1) {
+        _openDestRoute(_destRouteList[_destRouteList.length - 2]);
+        return;
+      }
       setState(() {
         _destSelected = false;
         _destSelectedFolderId = '';
@@ -685,37 +725,53 @@ class _SyncCreatePageState extends State<SyncCreatePage> {
             itemBuilder: (_, i) {
               final drive = _drives[i];
               final checked = drive['id'].toString() == radioId;
+              // 百度作为目标：整盘不可选（根目录受限），行点击不选中，仅提示可选范围
+              final baiduDest = isDest && drive['driveType'] == 'baidu';
+              // 进入浏览（打开目录）：仅右侧打开 icon 一处可点
+              void openBrowse() =>
+                  isDest ? _selectDestDrive(drive) : _selectSourceDrive(drive);
               return AppCard(
-                onTap: () =>
-                    isDest ? _selectDestEntireDrive(drive) : _selectSourceEntireDrive(drive),
+                // 行点击默认触发选中（radio）；百度目标整盘不可选，点击行给提示
+                onTap: () => baiduDest
+                    ? Toast.show('百度云盘只能选择" /我的应用数据/QianClouds "文件夹及子项')
+                    : (isDest ? _selectDestEntireDrive(drive) : _selectSourceEntireDrive(drive)),
                 child: Row(
                   children: [
                     Icon(
-                      checked ? Icons.check_circle : Icons.radio_button_unchecked,
+                      baiduDest
+                          ? Icons.folder_open
+                          : (checked ? Icons.check_circle : Icons.radio_button_unchecked),
                       size: 20,
-                      color: checked ? AppColors.primary : AppColors.border,
+                      color: baiduDest
+                          ? AppColors.textWeak
+                          : (checked ? AppColors.primary : AppColors.border),
                     ),
                     const SizedBox(width: 10),
-                    DriveIcon(driveType: drive['driveType']?.toString(), size: 36),
-                    const SizedBox(width: 10),
+                    // 云盘图标 + 名称：随行选中，不进入浏览
                     Expanded(
-                      child: Text(
-                        drive['name']?.toString() ?? '',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontSize: 14, fontWeight: FontWeight.w500, color: AppColors.textMain),
+                      child: Row(
+                        children: [
+                          DriveIcon(driveType: drive['driveType']?.toString(), size: 36),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              drive['name']?.toString() ?? '',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 14, fontWeight: FontWeight.w500, color: AppColors.textMain),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
+                    // 打开 icon（原「浏览」胶囊）
                     GestureDetector(
-                      onTap: () => isDest ? _selectDestDrive(drive) : _selectSourceDrive(drive),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                        decoration: BoxDecoration(
-                          border: Border.all(color: AppColors.primary.withValues(alpha:0.5)),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: const Text('浏览', style: TextStyle(fontSize: 12, color: AppColors.primary)),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: openBrowse,
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                        child: Icon(Icons.folder_open, size: 20, color: AppColors.primary),
                       ),
                     ),
                   ],
@@ -831,7 +887,8 @@ class _SyncCreatePageState extends State<SyncCreatePage> {
     return Material(
       color: Colors.white,
       child: InkWell(
-        onTap: onOpen,
+        // 点击行=选中（与传输创建/云盘层语义一致）；进入目录只走右侧打开 icon
+        onTap: onSelect,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           child: Row(
@@ -855,7 +912,15 @@ class _SyncCreatePageState extends State<SyncCreatePage> {
                   style: const TextStyle(fontSize: 14, color: AppColors.textMain),
                 ),
               ),
-              const Icon(Icons.chevron_right, size: 18, color: AppColors.border),
+              // 打开（进入目录）：仅右侧打开 icon 一处可点
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onOpen,
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                  child: Icon(Icons.folder_open, size: 20, color: AppColors.primary),
+                ),
+              ),
             ],
           ),
         ),
@@ -967,28 +1032,52 @@ class _SyncCreatePageState extends State<SyncCreatePage> {
           ),
         ),
         const SizedBox(height: 12),
+        // 同步模式（当前仅单向同步；选项结构按多模式预留，后期扩展直接加行）
+        AppCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('同步模式', style: TextStyle(fontSize: 13, color: AppColors.textSub)),
+              _buildSyncModeOption(
+                'oneway',
+                '单向同步',
+                '仅将源目录的新增、删除、修改的版本变化同步到目标目录',
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
         // 立即执行 + 定时计划
         AppCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  const Expanded(
-                    child: Text('立即执行', style: TextStyle(fontSize: 14, color: AppColors.textMain)),
+              // 立即执行：checkbox 样式（原 Switch 图示过小、语义不直观）
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => setState(() => _executeNow = !_executeNow),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: Text('立即执行', style: TextStyle(fontSize: 14, color: AppColors.textMain)),
+                      ),
+                      Icon(
+                        _executeNow ? Icons.check_box : Icons.check_box_outline_blank,
+                        size: 22,
+                        color: _executeNow ? AppColors.primary : AppColors.border,
+                      ),
+                    ],
                   ),
-                  Switch(
-                    value: _executeNow,
-                    activeThumbColor: AppColors.primary,
-                    onChanged: (v) => setState(() => _executeNow = v),
-                  ),
-                ],
+                ),
               ),
               const Divider(height: 1, color: AppColors.border),
               const SizedBox(height: 10),
               TimerPlans(
                 key: _plansKey,
                 max: 2,
+                showEmptyHint: false,
                 onChanged: (plans) => _plans = plans,
               ),
             ],
@@ -1000,6 +1089,37 @@ class _SyncCreatePageState extends State<SyncCreatePage> {
           onTap: _submitting ? null : _submitCreate,
         ),
       ],
+    );
+  }
+
+  /// 同步模式选项（radio 单选；与传输创建「文件策略」选项同形态）
+  Widget _buildSyncModeOption(String value, String title, String desc) {
+    final checked = _syncMode == value;
+    return GestureDetector(
+      onTap: () => setState(() => _syncMode = value),
+      behavior: HitTestBehavior.opaque,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          children: [
+            Icon(
+              checked ? Icons.check_circle : Icons.radio_button_unchecked,
+              size: 20,
+              color: checked ? AppColors.primary : AppColors.border,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: const TextStyle(fontSize: 14, color: AppColors.textMain)),
+                  Text(desc, style: const TextStyle(fontSize: 11, color: AppColors.textWeak)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

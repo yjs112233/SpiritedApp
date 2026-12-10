@@ -16,6 +16,7 @@ class TimerPlans extends StatefulWidget {
     super.key,
     this.initialPlans = const [],
     this.max = 2,
+    this.showEmptyHint = true,
     this.onChanged,
   });
 
@@ -24,6 +25,9 @@ class TimerPlans extends StatefulWidget {
 
   /// 最多计划条数（同步 timerMaxPlans=2）
   final int max;
+
+  /// 无计划时是否显示「暂无定时计划…」占位提示（创建页关闭，仅保留添加按钮）
+  final bool showEmptyHint;
 
   /// 计划变化回调：detail = {plans: [{planType, num?, time}]}（后端模型）
   final ValueChanged<List<Map<String, dynamic>>>? onChanged;
@@ -142,12 +146,12 @@ class TimerPlansState extends State<TimerPlans> {
             const Text('定时计划',
                 style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.textMain)),
             const SizedBox(width: 8),
-            Text('最多 ${widget.max} 个',
+            Text('已设 ${_rows.length}/${widget.max}',
                 style: const TextStyle(fontSize: 12, color: AppColors.textWeak)),
           ],
         ),
         const SizedBox(height: 10),
-        if (_rows.isEmpty)
+        if (_rows.isEmpty && widget.showEmptyHint)
           const Padding(
             padding: EdgeInsets.only(bottom: 10),
             child: Text('暂无定时计划，添加后将按计划自动执行',

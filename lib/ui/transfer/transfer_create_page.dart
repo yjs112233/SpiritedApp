@@ -558,24 +558,35 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
   }
 
   void _goBack() {
-    // 预设源：Step2 返回即退出创建页
-    if (_presetSource && _step == 2) {
-      Navigator.pop(context);
-      return;
-    }
-    if (_sourceSelected && _step == 1) {
+    // 源浏览：子目录时返回=回上一层（与云存储文件管理器口径一致），
+    // 根目录才退回云盘列表
+    if (_step == 1 && _sourceSelected) {
+      if (_routeList.length > 1) {
+        _openSourceRoute(_routeList[_routeList.length - 2]);
+        return;
+      }
       setState(() {
         _sourceSelected = false;
         _selectedItems = [];
       });
       return;
     }
-    if (_destSelected && _step == 2) {
+    // 目标浏览：同上
+    if (_step == 2 && _destSelected) {
+      if (_destRouteList.length > 1) {
+        _openDestRoute(_destRouteList[_destRouteList.length - 2]);
+        return;
+      }
       setState(() {
         _destSelected = false;
         _destSelectedFolderId = '';
         _destSelectedFolderName = '';
       });
+      return;
+    }
+    // 预设源：Step2 返回即退出创建页
+    if (_presetSource && _step == 2) {
+      Navigator.pop(context);
       return;
     }
     if (_step > 1) {
