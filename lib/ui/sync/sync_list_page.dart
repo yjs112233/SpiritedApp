@@ -1,6 +1,6 @@
 /// 同步任务列表（对应 MP pages/sync/list/list）
 ///
-/// 运行任务（含 relax 待执行）5s 逐任务轮询；停止/恢复/删除；
+/// 运行任务（含 relax 待执行，与同步中共用运行态卡面）5s 逐任务轮询；停止/恢复/删除；
 /// 同步日志弹窗（10 条/页）；定时设置弹窗（TimerPlans 组件）。
 library;
 
@@ -167,6 +167,9 @@ class _SyncListPageState extends State<SyncListPage>
       'statusLabel': statusInfo.label,
       'statusColor': statusInfo.color,
       'statusText': _enrichSyncStatus(item),
+      // relax 待执行：下次执行时间原文 + 剩余秒数（解析失败为 null，卡片回落 statusText）
+      'nextTime': status == 'relax' ? _relaxNext(item)?.time : null,
+      'nextSeconds': status == 'relax' ? _relaxNext(item)?.seconds : null,
       'sourcePath': _buildSyncPath(item['sourceItem']),
       'destPath': _buildSyncPath(item['destinationItem']),
       'sourceDriveType': item['sourceItem'] is Map
@@ -216,15 +219,9 @@ class _SyncListPageState extends State<SyncListPage>
       return desc;
     }
     if (status == 'relax') {
-      const prefix = '下次同步时间：';
-      var timeStr = desc;
-      if (timeStr.startsWith(prefix)) {
-        timeStr = timeStr.substring(prefix.length);
-      }
-      final target = DateTime.tryParse(timeStr.replaceAll('/', '-'))?.millisecondsSinceEpoch;
-      if (target == null) return desc;
-      var seconds = ((target - DateTime.now().millisecondsSinceEpoch) / 1000).floor();
-      if (seconds < 0) seconds = 0;
+      final next = _relaxNext(item);
+      if (next == null) return desc;
+      final seconds = next.seconds;
       String timeDesc;
       if (seconds < 60) {
         timeDesc = '$seconds秒';
@@ -233,9 +230,39 @@ class _SyncListPageState extends State<SyncListPage>
         final minutes = (seconds % 3600) ~/ 60;
         timeDesc = '$hours时$minutes分';
       }
-      return '$prefix还有$timeDesc';
+      return '$_relaxPrefix还有$timeDesc';
     }
     return desc;
+  }
+
+  static const _relaxPrefix = '下次同步时间：';
+
+  /// relax 待执行：从 statusDesc（「下次同步时间：yyyy/MM/dd HH:mm:ss」）解析
+  /// 下次执行时间原文与剩余秒数（已过点记 0）；解析失败返回 null
+  static ({String time, int seconds})? _relaxNext(Map<String, dynamic> item) {
+    var timeStr = item['statusDesc']?.toString() ?? '';
+    if (timeStr.startsWith(_relaxPrefix)) {
+      timeStr = timeStr.substring(_relaxPrefix.length);
+    }
+    timeStr = timeStr.trim();
+    final target = DateTime.tryParse(timeStr.replaceAll('/', '-'))?.millisecondsSinceEpoch;
+    if (target == null) return null;
+    var seconds = ((target - DateTime.now().millisecondsSinceEpoch) / 1000).floor();
+    if (seconds < 0) seconds = 0;
+    return (time: timeStr, seconds: seconds);
+  }
+
+  /// 倒计时拆成（数字, 单位）片段，卡片上数字用数字字体、单位用小号正文；
+  /// 空列表表示已到点（展示「即将执行」）
+  static List<(String, String)> _countdownParts(int seconds) {
+    if (seconds <= 0) return const [];
+    if (seconds < 60) return [('$seconds', '秒')];
+    final days = seconds ~/ 86400;
+    final hours = (seconds % 86400) ~/ 3600;
+    final minutes = (seconds % 3600) ~/ 60;
+    if (days > 0) return [('$days', '天'), ('$hours', '时')];
+    if (hours > 0) return [('$hours', '时'), ('$minutes', '分')];
+    return [('$minutes', '分')];
   }
 
   static String _buildSyncPath(dynamic item) {
@@ -595,8 +622,9 @@ class _SyncListPageState extends State<SyncListPage>
     // 未登录不展示提示语（保留空位行，与其他 Tab 头部高度一致）
     if (Store.getToken().isEmpty) return '';
     if (_loading || _list.isEmpty) return '自动化文件同步';
-    final active = _list.where((t) => _isActive(t['status']?.toString())).length;
-    return active > 0 ? '共 ${_list.length} 个任务 · $active 个进行中' : '共 ${_list.length} 个任务';
+    // 运行中 = 正在干活（准备/比对/同步）+ 待执行（等待下次定时触发）
+    final live = _list.where((t) => _isLive(t['status']?.toString())).length;
+    return live > 0 ? '共 ${_list.length} 个任务 · $live 个运行中' : '共 ${_list.length} 个任务';
   }
 
   Widget _buildTaskCard(Map<String, dynamic> task) {
@@ -605,11 +633,11 @@ class _SyncListPageState extends State<SyncListPage>
     final statusColor = Color(task['statusColor'] is int ? task['statusColor'] : 0xFFCCCCCC);
     final percent = (task['percent'] as num?)?.toDouble() ?? 0;
 
-    // 正在干活的任务（准备/比对/同步）走专属卡面；relax「待执行」只是在等下一次
-    // 定时触发，仍用白卡，避免定时任务常年高亮、失去「一眼定位」的意义
-    if (_isActive(status)) return _buildActiveCard(task, status!, percent);
+    // 运行中语义的任务走专属卡面：正在干活的（准备/比对/同步）与 relax「待执行」
+    // 同一套设计，后者只是把进度换成「等待下次执行时间」的倒计时
+    if (_isLive(status)) return _buildActiveCard(task, status!, percent);
 
-    // 静止态白卡（待执行 / 已完成 / 已停止）：
+    // 静止态白卡（已完成 / 已停止）：
     // 状态图标底座 + 任务名 + 富化状态副行 → 纵向路线面板 → 创建时间 + 操作
     final statusText = (task['statusText'] ?? '').toString();
     final createTime = Formatters.formatDateTime(task['createTimeTs'] ?? task['createTime']);
@@ -652,10 +680,7 @@ class _SyncListPageState extends State<SyncListPage>
                         subText,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: status == 'relax' ? AppColors.success : AppColors.textWeak,
-                        ),
+                        style: const TextStyle(fontSize: 12, color: AppColors.textWeak),
                       ),
                     ],
                   ],
@@ -711,8 +736,6 @@ class _SyncListPageState extends State<SyncListPage>
   /// 静止态卡片的状态图标
   static IconData _statusIcon(String? status) {
     switch (status) {
-      case 'relax':
-        return Icons.schedule_rounded;
       case 'complate':
         return Icons.check_rounded;
       case 'stop':
@@ -774,8 +797,12 @@ class _SyncListPageState extends State<SyncListPage>
   static const Color _violet = Color(0xFF6B5BEF);
   static const List<Color> _violetGradient = [Color(0xFF9D8CFF), Color(0xFF6B5BEF)];
 
+  /// 正在干活：准备 / 比对 / 同步
   static bool _isActive(String? status) =>
       status == 'init' || status == 'compare' || status == 'execute';
+
+  /// 运行中语义（走运行态卡面）：正在干活 + relax 待执行（等待下次定时触发）
+  static bool _isLive(String? status) => _isActive(status) || status == 'relax';
 
   /// 运行态同步任务卡：与传输运行态卡同一套「晨雾」浅色卡面语言
   /// （淡渐变底 + 柔光晕 + 描边 + 投影 + 实心状态胶囊），但做了两处区分：
@@ -783,9 +810,17 @@ class _SyncListPageState extends State<SyncListPage>
   /// 2. 进度形态：传输是大号百分比 + 横向流光进度条（线性搬运），
   ///    同步是环形进度（循环同步语义）—— 同步中显示百分比圆环，
   ///    准备/比对阶段无进度时为旋转的不确定圆环 + 阶段图标。
+  /// relax「待执行」同属运行中，沿用同一卡面，只换「正在等待」的表达：
+  /// 圆环为缓慢绕行的拖尾弧 + 时钟图标，右侧主信息是距下次执行的倒计时、
+  /// 辅以下次执行时间；路线圆点静止（此刻没有数据在流动）。
   /// 仅改视觉：展示字段与按钮回调和白卡完全一致。
   Widget _buildActiveCard(Map<String, dynamic> task, String status, double percent) {
     final isExecute = status == 'execute';
+    final isWaiting = status == 'relax';
+    final nextTime = task['nextTime']?.toString() ?? '';
+    final nextSeconds = task['nextSeconds'] is int ? task['nextSeconds'] as int : null;
+    final hasNext = isWaiting && nextSeconds != null && nextTime.isNotEmpty;
+    final createTime = Formatters.formatDateTime(task['createTimeTs'] ?? task['createTime']);
     final hasItems = isExecute && (task['streamItems'] as List).isNotEmpty;
     final expanded = task['expanded'] == true;
     final statusText = (task['statusText'] ?? '').toString();
@@ -862,6 +897,7 @@ class _SyncListPageState extends State<SyncListPage>
                   children: [
                     _SyncRing(
                       value: isExecute ? percent / 100 : null,
+                      waiting: isWaiting,
                       colors: _violetGradient,
                       child: isExecute
                           ? Row(
@@ -877,9 +913,11 @@ class _SyncListPageState extends State<SyncListPage>
                               ],
                             )
                           : Icon(
-                              status == 'compare'
-                                  ? Icons.compare_arrows_rounded
-                                  : Icons.hourglass_top_rounded,
+                              isWaiting
+                                  ? Icons.schedule_rounded
+                                  : status == 'compare'
+                                      ? Icons.compare_arrows_rounded
+                                      : Icons.hourglass_top_rounded,
                               size: 22,
                               color: _violet,
                             ),
@@ -887,7 +925,8 @@ class _SyncListPageState extends State<SyncListPage>
                     const SizedBox(width: 16),
                     // 速度 / 富化状态（右）：相对圆环垂直居中——
                     // execute 时速度为主信息、状态描述为辅（小一号）；
-                    // 比对/准备阶段状态描述是唯一信息（放大一号），避免右侧过空
+                    // 比对/准备阶段状态描述是唯一信息（放大一号），避免右侧过空；
+                    // 待执行时倒计时为主信息（与速度同字号）、下次执行时间为辅
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -905,18 +944,27 @@ class _SyncListPageState extends State<SyncListPage>
                             ),
                             const SizedBox(height: 5),
                           ],
-                          Text(
-                            statusText.isNotEmpty
-                                ? statusText
-                                : Formatters.formatDateTime(task['createTimeTs'] ?? task['createTime']),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: isExecute ? 12 : 13,
-                              height: 1.45,
-                              color: AppColors.textSub,
+                          if (hasNext) ...[
+                            _buildCountdown(nextSeconds),
+                            const SizedBox(height: 5),
+                            Text(
+                              '下次同步 $nextTime',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 12, height: 1.45, color: AppColors.textSub),
                             ),
-                          ),
+                          ] else
+                            Text(
+                              statusText.isNotEmpty ? statusText : createTime,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: isExecute ? 12 : 13,
+                                height: 1.45,
+                                color: AppColors.textSub,
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -928,7 +976,7 @@ class _SyncListPageState extends State<SyncListPage>
                 // execute 文件明细（展开后展示）：白色内嵌面板
                 if (hasItems && expanded) _buildStreamPanel(task['streamItems'] as List, Colors.white),
                 const SizedBox(height: 12),
-                // 操作行：展开明细靠左（有明细时），停止 / 更多靠右
+                // 操作行：展开明细靠左（有明细时；待执行时为创建时间），停止 / 更多靠右
                 Row(
                   children: [
                     if (hasItems)
@@ -953,6 +1001,15 @@ class _SyncListPageState extends State<SyncListPage>
                               ),
                             ],
                           ),
+                        ),
+                      )
+                    else if (isWaiting && createTime.isNotEmpty)
+                      Expanded(
+                        child: Text(
+                          '创建于 $createTime',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11, color: AppColors.textWeak),
                         ),
                       )
                     else
@@ -981,6 +1038,35 @@ class _SyncListPageState extends State<SyncListPage>
     );
   }
 
+  /// 待执行卡的倒计时：数字用数字字体（与同步中的速度同字号），单位与
+  /// 「后执行」用小号正文；已到点显示「即将执行」
+  Widget _buildCountdown(int seconds) {
+    final parts = _countdownParts(seconds);
+    if (parts.isEmpty) {
+      return const Text(
+        '即将执行',
+        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: _violet),
+      );
+    }
+    const unit = TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: _violet);
+    return Text.rich(
+      TextSpan(
+        children: [
+          for (final (n, u) in parts) ...[
+            TextSpan(text: n, style: AppText.num(19, color: _violet)),
+            TextSpan(text: ' $u ', style: unit),
+          ],
+          const TextSpan(
+            text: '后执行',
+            style: TextStyle(fontSize: 12, color: AppColors.textSub),
+          ),
+        ],
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+
   /// 柔光晕：中心 [alpha] 浓度的 [color]，向边缘径向渐隐
   static Widget _glow(double size, Color color, double alpha) {
     return IgnorePointer(
@@ -1002,7 +1088,8 @@ class _SyncListPageState extends State<SyncListPage>
   /// 路径占满整行宽度（原先的 96px 等宽胶囊只能露出几个字）。
   ///
   /// [tint]：位于运行态有色卡面上时传入卡片主色 —— 面板改半透明白底、
-  /// 连接线与模式文字跟随该色；运行态（准备/比对/同步）连接线上的圆点向下流动
+  /// 连接线与模式文字跟随该色；正在干活时（准备/比对/同步）连接线上的圆点向下流动，
+  /// 待执行时圆点静止、取该色的淡色
   Widget _buildRoutePanel(Map<String, dynamic> task, {Color? tint}) {
     final flowing = _isActive(task['status']?.toString());
     final accent = tint ?? AppColors.primary;
@@ -1029,7 +1116,11 @@ class _SyncListPageState extends State<SyncListPage>
                           height: 18,
                           child: _RouteFlow(
                             active: flowing,
-                            color: flowing ? accent : AppColors.btnDisabled,
+                            color: flowing
+                                ? accent
+                                : onTint
+                                    ? accent.withValues(alpha: 0.45)
+                                    : AppColors.btnDisabled,
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -1037,7 +1128,7 @@ class _SyncListPageState extends State<SyncListPage>
                           _syncModeLabel,
                           style: TextStyle(
                             fontSize: 10.5,
-                            color: flowing ? accent : AppColors.textWeak,
+                            color: flowing || onTint ? accent : AppColors.textWeak,
                           ),
                         ),
                       ],
@@ -1167,12 +1258,20 @@ class _SyncListPageState extends State<SyncListPage>
 /// 同步运行态卡片的环形进度（60px）：
 /// - [value] 非空（0~1）：浅色轨道 + 渐变进度弧（变化 800ms 平滑过渡），
 ///   轨道上另有一小段高光弧持续绕行，表示任务仍在进行；
-/// - [value] 为空：不确定态，两段对向圆弧匀速旋转。
+/// - [value] 为空：不确定态，两段对向圆弧匀速旋转；
+/// - [waiting]：待执行，一段渐隐拖尾弧 + 弧头圆点缓慢绕行（6s 一圈，
+///   像走时的指针），表示正在等待下次执行而非干活。
 /// 圆心放 [child]（百分比或阶段图标）。
 class _SyncRing extends StatefulWidget {
-  const _SyncRing({required this.value, required this.colors, required this.child});
+  const _SyncRing({
+    required this.value,
+    required this.colors,
+    required this.child,
+    this.waiting = false,
+  });
 
   final double? value;
+  final bool waiting;
   final List<Color> colors;
   final Widget child;
 
@@ -1188,9 +1287,20 @@ class _SyncRingState extends State<_SyncRing> with SingleTickerProviderStateMixi
   @override
   void initState() {
     super.initState();
-    _c = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 2000))
-      ..repeat();
+    _c = AnimationController(vsync: this, duration: _period)..repeat();
+  }
+
+  Duration get _period => Duration(milliseconds: widget.waiting ? 6000 : 2000);
+
+  @override
+  void didUpdateWidget(covariant _SyncRing oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 待执行 ↔ 开始干活：切换绕行速度
+    if (widget.waiting != oldWidget.waiting) {
+      _c
+        ..duration = _period
+        ..repeat();
+    }
   }
 
   @override
@@ -1216,6 +1326,7 @@ class _SyncRingState extends State<_SyncRing> with SingleTickerProviderStateMixi
             painter: _SyncRingPainter(
               value: v == null ? null : animated,
               spin: _c.value,
+              waiting: widget.waiting,
               colors: widget.colors,
             ),
             child: child,
@@ -1228,10 +1339,16 @@ class _SyncRingState extends State<_SyncRing> with SingleTickerProviderStateMixi
 }
 
 class _SyncRingPainter extends CustomPainter {
-  _SyncRingPainter({required this.value, required this.spin, required this.colors});
+  _SyncRingPainter({
+    required this.value,
+    required this.spin,
+    required this.colors,
+    this.waiting = false,
+  });
 
   final double? value;
   final double spin;
+  final bool waiting;
   final List<Color> colors;
 
   static const double _twoPi = 6.283185307179586;
@@ -1255,6 +1372,30 @@ class _SyncRingPainter extends CustomPainter {
     final start = -_twoPi / 4;
     final spinAngle = start + spin * _twoPi;
     final v = value;
+    if (waiting) {
+      // 待执行：渐隐拖尾弧（尾 → 头由透明到实色）+ 弧头圆点，缓慢绕行
+      const tail = 1.5;
+      final shader = SweepGradient(
+        startAngle: 0,
+        endAngle: tail,
+        colors: [colors.last.withValues(alpha: 0), colors.last],
+        tileMode: TileMode.decal,
+        transform: GradientRotation(spinAngle - tail),
+      ).createShader(rect);
+      canvas.drawArc(
+        rect,
+        spinAngle - tail,
+        tail,
+        false,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = _stroke
+          ..shader = shader,
+      );
+      final head = center + Offset.fromDirection(spinAngle, radius);
+      canvas.drawCircle(head, _stroke / 2, Paint()..color = colors.last);
+      return;
+    }
     if (v == null) {
       // 不确定态：主弧 + 对侧次弧旋转
       canvas.drawArc(rect, spinAngle, 1.9, false, base..color = colors.last);
@@ -1287,7 +1428,7 @@ class _SyncRingPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _SyncRingPainter old) =>
-      old.value != value || old.spin != spin || old.colors != colors;
+      old.value != value || old.spin != spin || old.waiting != waiting || old.colors != colors;
 }
 
 // ============================================================================
