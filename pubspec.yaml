@@ -32,6 +32,10 @@ dependencies:
   tobias: ^6.0.0
   # 头像选择（相册/相机），配合编辑资料页上传
   image_picker: ^1.1.2
+  # 版本更新模块：读取当前 versionCode/build number
+  package_info_plus: ^8.3.0
+  # 版本更新模块：iOS 跳转商店链接更新
+  url_launcher: ^6.3.1
 
 dev_dependencies:
   flutter_test:

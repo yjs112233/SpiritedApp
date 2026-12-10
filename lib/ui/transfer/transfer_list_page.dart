@@ -8,6 +8,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../api/drive_api.dart';
 import '../../api/transfer_api.dart';
@@ -17,6 +18,7 @@ import '../../core/store.dart';
 import '../../theme.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/common.dart';
+import '../../widgets/flow_indicator.dart';
 import '../../widgets/tab_kit.dart';
 
 class TransferListPage extends StatefulWidget {
@@ -185,8 +187,8 @@ class _TransferListPageState extends State<TransferListPage>
       item['totalAll'] = item['totalAll'] ?? 0;
       item['successCount'] = item['successCount'] ?? 0;
       item['failedCount'] = item['failedCount'] ?? 0;
-      item['totalSize'] = item['totalSize'] ?? '';
-      item['streamSize'] = item['streamSize'] ?? '';
+      item['totalSize'] = item['totalSize'] ?? '0 B';
+      item['streamSize'] = item['streamSize'] ?? '0 B';
       item['streamItems'] = item['streamItems'] ?? <dynamic>[];
       item['expanded'] = item['expanded'] ?? false;
       return item;
@@ -333,6 +335,11 @@ class _TransferListPageState extends State<TransferListPage>
     final successCount = (complateFiles + successFolders).toInt();
     final failedCount = failedFiles.toInt();
 
+    // 跳过（对齐 Web：overCount 且 skipFiles>0 时显示橙色「跳过 N (大小)」徽标）
+    final skipFiles = ((progress['skipFiles'] ?? 0) as num).toInt();
+    final skipSize = (progress['skipSize'] ?? 0) as num;
+    final skipSizeText = Formatters.formatFileSize(skipSize, 2);
+
     final totalSize = (progress['totalSize'] ?? 0) as num;
     final stream = (progress['stream'] ?? 0) as num;
     final totalSizeText = totalSize > 0 ? Formatters.formatFileSize(totalSize, 2) : '0 B';
@@ -372,6 +379,11 @@ class _TransferListPageState extends State<TransferListPage>
           'isRunning': it['run'] != false,
           'percent': itTotal == 0 ? 0 : ((itStream / itTotal) * 100).floor(),
           'sizeText': itTotal > 0 ? Formatters.formatFileSize(itTotal, 1) : '',
+          // 双段相位（对齐 Web TransferDetails）：后端 stream=(下载+上传)/2，
+          // r<0.5 下载中；r≈0.5 校验窗口（哈希/秒传）；r>0.5 上传中
+          'stream': itStream.toDouble(),
+          'total': itTotal.toDouble(),
+          'instant': it['completeByInstant'] == true,
         });
       }
     }
@@ -385,7 +397,11 @@ class _TransferListPageState extends State<TransferListPage>
       _list[idx]['failedCount'] = failedCount;
       _list[idx]['totalSize'] = totalSizeText;
       _list[idx]['streamSize'] = streamSizeText;
+      _list[idx]['skipFiles'] = skipFiles;
+      _list[idx]['skipSize'] = skipSizeText;
       _list[idx]['streamItems'] = streamItems;
+      // 扫描完成标志（对齐 Web）：暂停按钮仅在 overCount 后显示
+      _list[idx]['overCount'] = overCount;
     });
   }
 
@@ -676,13 +692,11 @@ class _TransferListPageState extends State<TransferListPage>
     );
   }
 
-  int _countWhere(bool Function(Map<String, dynamic> t) test) =>
-      _list.where(test).length;
-
   String _eyebrow() {
+    // 未登录不展示提示语（保留空位行，与其他 Tab 头部高度一致）
+    if (Store.getToken().isEmpty) return '';
     if (_loading || _list.isEmpty) return '实时传输进度';
-    final running = _countWhere((t) => t['isRunning'] == true);
-    return running > 0 ? '$running 个任务正在传输' : '共 ${_list.length} 个任务';
+    return '共 ${_list.length} 个任务';
   }
 
   Widget _buildTaskCard(Map<String, dynamic> task) {
@@ -690,7 +704,7 @@ class _TransferListPageState extends State<TransferListPage>
     final percent = _num(task['percent']);
     final statusColor = Color(task['statusColor'] is int ? task['statusColor'] : 0xFFCCCCCC);
 
-    return TabCard(
+    final card = TabCard(
       // 仅 done_ 开头的结束任务可查看详情；运行/等待/暂停点卡片不进详情
       onTap: task['isDone'] == true ? () => _goDetail(task) : null,
       child: Column(
@@ -704,7 +718,7 @@ class _TransferListPageState extends State<TransferListPage>
                   task['name']?.toString() ?? '传输任务',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: kTabInk),
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: AppColors.textSub),
                 ),
               ),
               Container(
@@ -748,7 +762,7 @@ class _TransferListPageState extends State<TransferListPage>
                 Expanded(
                   child: Text(
                     isRunning
-                        ? '${percent.toStringAsFixed(1)}%  ${task['speed'] ?? ''}'
+                        ? '${percent.toStringAsFixed(1)}%${_speedText(task['speed'])}'
                         : '排队等待中...',
                     style: const TextStyle(fontSize: 12, color: AppColors.primary),
                   ),
@@ -760,31 +774,33 @@ class _TransferListPageState extends State<TransferListPage>
                   ),
               ],
             ),
-          ],
-          // done 计数已合并到底部操作行左侧（见下）
-          // 运行中文件明细（可展开）
-          if (isRunning && (task['streamItems'] as List).isNotEmpty) ...[
-            const SizedBox(height: 8),
-            GestureDetector(
-              onTap: () => _toggleExpand(task),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
+            // 运行中统计（对齐 Web）：已传文件/总文件 · 已传大小/总大小；
+            // 扫描完成且存在跳过文件时右侧追加橙色「跳过」徽标
+            if (isRunning) ...[
+              const SizedBox(height: 3),
+              Row(
                 children: [
-                  Text(
-                    task['expanded'] == true ? '收起明细' : '展开明细',
-                    style: const TextStyle(fontSize: 12, color: AppColors.primary),
+                  Expanded(
+                    child: Text(
+                      '文件 ${_num(task['successCount']).toInt()}/${_num(task['totalAll']).toInt()}'
+                      ' · ${task['streamSize'] ?? '0 B'}/${task['totalSize'] ?? '0 B'}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11, color: AppColors.textWeak),
+                    ),
                   ),
-                  Icon(
-                    task['expanded'] == true ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
-                    size: 14,
-                    color: AppColors.primary,
-                  ),
+                  if (task['overCount'] == true && _num(task['skipFiles']).toInt() > 0) ...[
+                    const SizedBox(width: 6),
+                    _skipBadge(task),
+                  ],
                 ],
               ),
-            ),
-            if (task['expanded'] == true)
-              ..._buildStreamItems(task['streamItems'] as List),
+            ],
           ],
+          // done 计数已合并到底部操作行左侧（见下）
+          // 运行中文件明细（展开后展示；入口在底部操作行，与暂停/停止同行）
+          if (isRunning && task['expanded'] == true && (task['streamItems'] as List).isNotEmpty)
+            ..._buildStreamItems(task['streamItems'] as List),
           const SizedBox(height: 10),
           // 操作按钮行
           // running=暂停+停止；pause=恢复；
@@ -809,8 +825,35 @@ class _TransferListPageState extends State<TransferListPage>
                   ),
                 ),
               if (isRunning) ...[
-                _actionChip('暂停', Icons.pause, AppColors.warning, () => _pauseTask(task)),
-                const SizedBox(width: 8),
+                // 展开明细靠左（有明细时），暂停/停止靠右同行
+                if ((task['streamItems'] as List).isNotEmpty)
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: () => _toggleExpand(task),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            task['expanded'] == true ? '收起明细' : '展开明细',
+                            style: const TextStyle(fontSize: 12, color: AppColors.primary),
+                          ),
+                          Icon(
+                            task['expanded'] == true ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
+                            size: 14,
+                            color: AppColors.primary,
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else
+                  const Spacer(),
+                // 暂停仅在扫描完成后显示（对齐 Web：running && overCount）；
+                // 停止对任何 running 任务可用
+                if (task['overCount'] == true) ...[
+                  _actionChip('暂停', Icons.pause, AppColors.warning, () => _pauseTask(task)),
+                  const SizedBox(width: 8),
+                ],
                 _actionChip('停止', Icons.stop, AppColors.danger, () => _stopTask(task)),
               ] else if (task['isPause'] == true) ...[
                 _actionChip('恢复', Icons.play_arrow, AppColors.success, () => _resumeTask(task)),
@@ -823,6 +866,158 @@ class _TransferListPageState extends State<TransferListPage>
                 _actionChip('', Icons.more_horiz, AppColors.textSub, () => _moreActions(task)),
               ],
             ],
+          ),
+        ],
+      ),
+    );
+    // 运行态套专属外壳（整卡进度水洗 + 描边 + 浮起），其余状态保持白卡
+    return isRunning ? _runningCardShell(card, percent) : card;
+  }
+
+  /// 运行态任务卡专属外壳（对齐 Web progress-bar 整卡背景进度填充的柔和版）：
+  /// 卡面从左到右随进度铺浅蓝水洗渐变（头部稍浓、尾部渐隐），
+  /// 外加主色细描边与蓝色投影，让运行中任务在列表中一眼可辨、
+  /// 且进度感不再局限于那根 6px 进度条
+  Widget _runningCardShell(Widget card, double percent) {
+    final w = (percent / 100).clamp(0.0, 1.0);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(kTabCardRadius),
+        border: Border.all(color: AppColors.primary.withValues(alpha: 0.16)),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.primary.withValues(alpha: 0.10),
+            blurRadius: 16,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(kTabCardRadius),
+        child: Stack(
+          children: [
+            card,
+            // 整卡进度水洗：宽度随 percent 平滑增长（800ms easeOut），
+            // IgnorePointer 保证不吞卡片点击/长按
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: AnimatedFractionallySizedBox(
+                    duration: const Duration(milliseconds: 800),
+                    curve: Curves.easeOut,
+                    widthFactor: w,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.centerLeft,
+                          end: Alignment.centerRight,
+                          colors: [
+                            AppColors.primary.withValues(alpha: 0.09),
+                            AppColors.primary.withValues(alpha: 0.03),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ===================== 明细行：双段进度 + 相位徽标（对齐 Web TransferDetails） =====================
+
+  /// 传输是服务器中转两段串行（先下满、再上传），全局进度对折：
+  /// 前 50%=从源盘下载（主题蓝，从中缝向左推进），后 50%=向目标盘上传
+  /// （成功绿，从中缝向右推进），中缝细分隔线；100% 时两段全满
+  Widget _phaseBar(double percent) {
+    final v = (percent / 100).clamp(0.0, 1.0);
+    final down = v.clamp(0.0, 0.5);
+    final up = (v - 0.5).clamp(0.0, 0.5);
+    return SizedBox(
+      width: 56,
+      height: 4,
+      child: Stack(
+        children: [
+          // 底轨：左半下载色淡底、右半上传色淡底
+          Row(
+            children: [
+              Expanded(child: Container(color: AppColors.primary.withValues(alpha: 0.14))),
+              Expanded(child: Container(color: AppColors.success.withValues(alpha: 0.14))),
+            ],
+          ),
+          // 两段填充各占半区：下载段从左侧起、上传段从中缝起（对齐 Web 50% 划分）
+          Row(
+            children: [
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: FractionallySizedBox(
+                    widthFactor: (down * 2).clamp(0.0, 1.0),
+                    child: Container(color: AppColors.primary),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: FractionallySizedBox(
+                    widthFactor: (up * 2).clamp(0.0, 1.0),
+                    child: Container(color: AppColors.success),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          // 中缝分隔线
+          const Align(
+            alignment: Alignment.center,
+            child: VerticalDivider(width: 1, thickness: 1, color: Colors.white),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 相位徽标：秒传 > （大文件时）下载/校验/上传百分比；小文件只显大小不显徽标
+  Widget? _phaseBadge(Map it) {
+    if (it['instant'] == true) {
+      return _miniBadge('秒传', Icons.bolt, const Color(0xFF8B5CF6));
+    }
+    final total = (it['total'] as num?)?.toDouble() ?? 0;
+    // 对齐 Web：小文件（<10MB）进度意义不大，不展示相位徽标
+    if (total < 10 * 1024 * 1024) return null;
+    final r = total == 0 ? 0.0 : ((it['stream'] as num?)?.toDouble() ?? 0) / total;
+    if (r > 0.5) {
+      final pct = (((r - 0.5) * 200).floor()).clamp(0, 100);
+      return _miniBadge('$pct%', Icons.arrow_upward, AppColors.success);
+    }
+    if (r >= 0.4995) {
+      return _miniBadge('校验中', Icons.hourglass_empty, AppColors.warning);
+    }
+    final pct = ((r * 200).floor()).clamp(0, 99);
+    return _miniBadge('$pct%', Icons.arrow_downward, AppColors.primary);
+  }
+
+  Widget _miniBadge(String text, IconData icon, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 9, color: color),
+          const SizedBox(width: 1),
+          Text(
+            text,
+            style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w600, color: color),
           ),
         ],
       ),
@@ -864,10 +1059,17 @@ class _TransferListPageState extends State<TransferListPage>
                         ),
                       ),
                       const SizedBox(width: 6),
-                      Text(
-                        '${it['sizeText']} ${it['percent']}%',
-                        style: const TextStyle(fontSize: 11, color: AppColors.textWeak),
-                      ),
+                      _phaseBar(((it['percent'] as num?)?.toDouble() ?? 0)),
+                      const SizedBox(width: 6),
+                      if ((it['sizeText'] ?? '').toString().isNotEmpty)
+                        Text(
+                          it['sizeText'].toString(),
+                          style: const TextStyle(fontSize: 10.5, color: AppColors.textWeak),
+                        ),
+                      if (_phaseBadge(it) != null) ...[
+                        const SizedBox(width: 4),
+                        _phaseBadge(it)!,
+                      ],
                     ],
                   ),
                 ),
@@ -877,39 +1079,130 @@ class _TransferListPageState extends State<TransferListPage>
     ];
   }
 
-  /// 源/目标路径行（左右两栏 + 中间箭头）
+  /// 源/目标路径行（紧凑单行：小logo+盘名+末级目录；点击弹层查看完整路径）
+  /// 源/目标路径行：源靠左、目标靠右、流动箭头居中悬浮，
+  /// 两侧内容短时空间均分（spaceBetween），长时 Flexible 均匀压缩
   Widget _buildPathRow(Map<String, dynamic> task, bool isRunning) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _showFullPathSheet(task),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Flexible(
+            child: _buildPathSide(task['sourceDriveType'], task['sourcePath']),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: isRunning
+                ? const FlowArrow(size: 26)
+                : const Icon(Icons.arrow_forward, size: 16, color: AppColors.border),
+          ),
+          Flexible(
+            child: _buildPathSide(task['destDriveType'], task['destPath']),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 单侧路径摘要：logo + 固定宽度灰底胶囊，源/目标等宽对称；
+  /// 路径过长时直接截断（无省略号，如 百度网盘/Test），
+  /// 尾部展开角标提示可点击查看完整路径
+  Widget _buildPathSide(String? driveType, String? path) {
+    final p = (path ?? '').isEmpty ? '/' : path!;
     return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Expanded(
-          child: _buildPathColumn(task['sourceDriveType'], task['sourcePath']),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: isRunning
-              ? Image.asset('assets/images/transfer-right.gif', width: 22, height: 22,
-                  errorBuilder: (_, __, ___) =>
-                      const Icon(Icons.arrow_forward, size: 18, color: AppColors.primary))
-              : const Icon(Icons.arrow_forward, size: 18, color: AppColors.border),
-        ),
-        Expanded(
-          child: _buildPathColumn(task['destDriveType'], task['destPath']),
+        DriveIcon(driveType: driveType ?? '', size: 15),
+        const SizedBox(width: 4),
+        Container(
+          width: 96,
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            color: AppColors.pageBg,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  p,
+                  maxLines: 1,
+                  overflow: TextOverflow.clip,
+                  style: const TextStyle(fontSize: 11.5, color: AppColors.textSub),
+                ),
+              ),
+              const SizedBox(width: 2),
+              const Icon(Icons.unfold_more, size: 10, color: AppColors.textWeak),
+            ],
+          ),
         ),
       ],
     );
   }
 
-  Widget _buildPathColumn(String? driveType, String? path) {
+  /// 完整路径弹层（源/目标全称 + 复制）
+  void _showFullPathSheet(Map<String, dynamic> task) {
+    showAppSheet(
+      context,
+      title: '传输路径',
+      builder: (_) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _fullPathItem(task['sourceDriveType'], task['sourcePath'], '源路径'),
+            const SizedBox(height: 16),
+            _fullPathItem(task['destDriveType'], task['destPath'], '目标路径'),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _fullPathItem(String? driveType, String? path, String label) {
+    final p = (path ?? '').isEmpty ? '/' : path!;
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        DriveIcon(driveType: driveType ?? '', size: 24),
-        const SizedBox(height: 4),
-        Text(
-          (path ?? '').isEmpty ? '/' : path!,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 11, color: AppColors.textSub),
+        Row(
+          children: [
+            Text(label, style: const TextStyle(fontSize: 12, color: AppColors.textWeak)),
+            const SizedBox(width: 6),
+            DriveIcon(driveType: driveType ?? '', size: 16),
+            const SizedBox(width: 4),
+            Expanded(
+              child: Text(
+                driveTypeNames[driveType] ?? '云盘',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: kTabInk),
+              ),
+            ),
+            GestureDetector(
+              onTap: () {
+                Clipboard.setData(ClipboardData(text: p));
+                Toast.show('已复制$label');
+              },
+              child: const Icon(Icons.copy_rounded, size: 15, color: AppColors.textWeak),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          decoration: BoxDecoration(
+            color: AppColors.pageBg,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: SelectableText(
+            p,
+            style: const TextStyle(fontSize: 12.5, height: 1.4, color: AppColors.ink),
+          ),
         ),
       ],
     );
@@ -922,5 +1215,38 @@ class _TransferListPageState extends State<TransferListPage>
   static double _num(dynamic v) {
     if (v is num) return v.toDouble();
     return double.tryParse(v?.toString() ?? '') ?? 0;
+  }
+
+  /// 速度文案：后端给 "7.5M" 字样，展示补 "/s"（对齐 Web），空值不占位
+  static String _speedText(dynamic speed) {
+    final s = speed?.toString() ?? '';
+    if (s.isEmpty) return '';
+    if (s.endsWith('/s')) return '  $s';
+    return '  $s/s';
+  }
+
+  /// 跳过徽标（对齐 Web tl-skip-badge）：橙色胶囊「跳过 N (大小)」，
+  /// 仅扫描完成且有跳过文件时由调用方决定显示
+  Widget _skipBadge(Map<String, dynamic> task) {
+    final n = _num(task['skipFiles']).toInt();
+    final size = (task['skipSize'] ?? '').toString();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: AppColors.warningSoft,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.skip_next, size: 12, color: AppColors.warning),
+          const SizedBox(width: 2),
+          Text(
+            '跳过 $n${size.isNotEmpty ? ' ($size)' : ''}',
+            style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w500, color: AppColors.warning),
+          ),
+        ],
+      ),
+    );
   }
 }

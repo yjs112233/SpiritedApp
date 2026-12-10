@@ -2,6 +2,8 @@
     <!-- 网络访问权限：App 全部功能依赖远程网关，release 构建必须在 main manifest 声明
          （debug/profile 变体由 Flutter 模板自动附加，release 不会） -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- 版本更新：Android 8+ 安装下载的 apk 需用户授予「允许安装未知应用」 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <application
         android:label="QianClouds"
         android:name="${applicationName}"
@@ -34,6 +36,16 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- 版本更新：apk 安装走 content:// 共享（Android 7+ 禁止 file:// URI） -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

@@ -18,10 +18,10 @@ class AppConfig {
   /// - Android 模拟器：`http://10.0.2.2:88`（10.0.2.2 = 宿主机）。
   /// - 真机同 Wi-Fi（不走 USB）：改电脑局域网 IP，如 `http://192.168.31.114:88` 并放行防火墙 88 端口。
   /// 需要本地同时启动：Nacos(8848) + Redis(6379) + 网关 + user-center（注册到 Nacos）。
-  static const String baseUrl = 'http://127.0.0.1:8080';
+  // static const String baseUrl = 'http://127.0.0.1:8080';
 
   /// 生产环境网关（调试完切回这一行、注释上面那行）
-  // static const String baseUrl = 'https://ext.qianclouds.com/api';
+  static const String baseUrl = 'https://ext.qianclouds.com/api';
 
   /// AES-128-CBC 密钥（与 Web HttpRequest.js / MP utils/crypto.js 一致）
   static const String aesKey = 's56!@3SD3%2~wdsa';

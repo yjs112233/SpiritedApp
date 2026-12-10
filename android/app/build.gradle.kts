@@ -69,6 +69,11 @@ kotlin {
     }
 }
 
+dependencies {
+    // 版本更新安装 apk 需要 FileProvider（androidx.core）
+    implementation("androidx.core:core-ktx:1.13.1")
+}
+
 flutter {
     source = "../.."
 }

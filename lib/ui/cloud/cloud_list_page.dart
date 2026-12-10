@@ -48,6 +48,9 @@ class _CloudListPageState extends State<CloudListPage>
   bool _isEmpty = false;
   bool _refreshing = false;
 
+  /// 列表请求失败且无缓存可兜底：展示网络异常态（区别于「还没有添加云存储」）
+  bool _loadError = false;
+
   /// 页头刷新按钮旋转动画
   late final AnimationController _spin = AnimationController(
     vsync: this,
@@ -120,6 +123,8 @@ class _CloudListPageState extends State<CloudListPage>
     try {
       final drives = await DriveApi.getDriveList();
       if (!mounted) return;
+      // 请求成功即清除错误态（含空列表：那是真实空态）
+      _loadError = false;
       if (drives.isEmpty) {
         Store.clearDrives();
         setState(() {
@@ -138,9 +143,11 @@ class _CloudListPageState extends State<CloudListPage>
     } catch (_) {
       if (!mounted) return;
       if (cached == null || cached.isEmpty) {
+        // 无缓存兜底：落网络异常态（toast 已由请求层弹出，这里给可重试的落点）
         setState(() {
           _loading = false;
           _isEmpty = true;
+          _loadError = true;
         });
       }
     }
@@ -394,7 +401,9 @@ class _CloudListPageState extends State<CloudListPage>
                           color: AppColors.primary,
                           backgroundColor: Colors.white,
                           onRefresh: () => _loadDrives(true),
-                          child: showEmpty ? _buildEmpty() : _buildList(),
+                          child: showEmpty
+                              ? (_loadError ? _buildNetError() : _buildEmpty())
+                              : _buildList(),
                         ),
                 ),
               ],
@@ -935,9 +944,63 @@ class _CloudListPageState extends State<CloudListPage>
     );
   }
 
+  /// 网络异常态：列表请求失败且无缓存兜底时展示（与真空态区分），点击重试
+  Widget _buildNetError() {
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(
+          parent: BouncingScrollPhysics(),
+        ),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(32, 24, 32, 48),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  width: 148,
+                  height: 148,
+                  alignment: Alignment.center,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: AppColors.fill,
+                  ),
+                  child: const Icon(Icons.wifi_off_rounded,
+                      size: 56, color: AppColors.textWeak),
+                ),
+                const SizedBox(height: 28),
+                const Text(
+                  '网络异常',
+                  style: TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w700,
+                    color: _ink,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  '网络连接不可用或服务暂不可达，请检查网络后重试',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 14, height: 1.5, color: AppColors.textWeak),
+                ),
+                const SizedBox(height: 28),
+                _GradientButton(
+                  text: '重试',
+                  icon: Icons.refresh_rounded,
+                  onTap: () => _loadDrives(true),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   /// 空态：插画 + 引导文案 + 添加按钮 + 支持的云盘
   Widget _buildEmpty() {
-    const previewTypes = ['alicloud', 'baidu', 'quark', 'onedrive', 'google'];
+    const previewTypes = ['alicloud', 'baidu', 'drive115', 'onedrive', 'google'];
 
     return LayoutBuilder(
       builder: (context, constraints) => SingleChildScrollView(
@@ -993,7 +1056,7 @@ class _CloudListPageState extends State<CloudListPage>
                 ),
                 const SizedBox(height: 8),
                 const Text(
-                  '连接你的网盘，在一个地方管理、传输和同步所有文件',
+                  '连接你的云存储，在一个地方管理、传输、同步所有云端数据资产',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 14, height: 1.5, color: AppColors.textWeak),
                 ),
@@ -1024,7 +1087,7 @@ class _CloudListPageState extends State<CloudListPage>
                 ),
                 const SizedBox(height: 12),
                 const Text(
-                  '支持阿里云盘、百度网盘、夸克、OneDrive 等多家云存储',
+                  '支持阿里云盘、百度网盘、115网盘、OneDrive 等多家云存储',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 12, color: AppColors.textWeak),
                 ),

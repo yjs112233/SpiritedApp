@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/events.dart';
+import '../core/updater.dart';
 import '../theme.dart';
 import 'cloud/cloud_list_page.dart';
 import 'transfer/transfer_list_page.dart';
@@ -34,6 +35,8 @@ class ShellPageState extends State<ShellPage> {
   void initState() {
     super.initState();
     UiEvents.shellTab.addListener(_onSwitchTab);
+    // 版本更新：首帧后静默检查（接口匿名，游客态同样检查强更）
+    WidgetsBinding.instance.addPostFrameCallback((_) => AppUpdater.checkOnStartup());
   }
 
   @override

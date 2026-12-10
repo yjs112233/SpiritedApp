@@ -76,8 +76,10 @@ class DriveApi {
   // ==================== 云盘管理 ====================
 
   /// 获取云盘列表
+  /// timeout 15s：首屏请求弱网下等待太久，比全局 30s 更早失败反馈
   static Future<List<dynamic>> getDriveList() async {
-    final result = await _req.get('/drives/manager/clouds');
+    final result = await _req.get('/drives/manager/clouds',
+        timeout: const Duration(seconds: 15));
     return (result.data as List?)?.toList() ?? [];
   }
 

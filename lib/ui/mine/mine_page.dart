@@ -210,7 +210,7 @@ class _MinePageState extends State<MinePage> with WidgetsBindingObserver {
                 // 页头与「云存储 / 传输 / 同步」同一套风格；
                 // 右侧仅保留功能性入口：已登录为「账户设置」，未登录为「登录」
                 TabHeader(
-                  eyebrow: _isLoggedIn ? '欢迎回来' : '登录后解锁全部功能',
+                  eyebrow: _isLoggedIn ? '欢迎回来' : '',
                   title: '我的',
                   actions: _isLoggedIn
                       ? [
@@ -419,9 +419,6 @@ class _MinePageState extends State<MinePage> with WidgetsBindingObserver {
                             fontSize: 18,
                             fontWeight: FontWeight.w600,
                             color: Colors.white)),
-                    SizedBox(height: 5),
-                    Text('登录后可管理云存储与流量',
-                        style: TextStyle(fontSize: 12, color: Colors.white70)),
                   ],
                 ),
               ),

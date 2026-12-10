@@ -6,6 +6,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../api/drive_api.dart';
 import '../../core/http_client.dart';
@@ -138,6 +139,15 @@ class _CloudFilesPageState extends State<CloudFilesPage> {
     if (ok) Toast.show('已刷新');
   }
 
+  /// 左滑返回上一层；已在根目录则退出文件管理器回到云存储列表
+  void _goBackUp() {
+    if (_routeList.length > 1) {
+      _openRoute(_routeList[_routeList.length - 2]);
+    } else {
+      Navigator.of(context).pop();
+    }
+  }
+
   // ============ 新建文件夹 ============
 
   Future<void> _toggleMkdir() async {
@@ -166,22 +176,107 @@ class _CloudFilesPageState extends State<CloudFilesPage> {
 
   Future<void> _onItemMenu(Map<String, dynamic> item) async {
     final isDir = item['isDir'] == true;
-    final actions =
-        isDir ? ['打开', '传输到', '重命名', '删除'] : ['传输到', '重命名', '删除'];
+    final actions = isDir
+        ? ['打开', '传输到', '详情', '重命名', '删除']
+        : ['传输到', '详情', '重命名', '删除'];
     final idx = await showActionSheet(context, actions: actions);
     if (idx == null) return;
     final action = isDir
-        ? ['open', 'transfer', 'rename', 'delete'][idx]
-        : ['transfer', 'rename', 'delete'][idx];
+        ? ['open', 'transfer', 'detail', 'rename', 'delete'][idx]
+        : ['transfer', 'detail', 'rename', 'delete'][idx];
     if (action == 'open') {
       _enterFolder(item);
     } else if (action == 'transfer') {
       _transferItem(item);
+    } else if (action == 'detail') {
+      _showItemDetail(item);
     } else if (action == 'rename') {
       _renameItemDialog(item);
     } else if (action == 'delete') {
       _deleteItemDialog(item);
     }
+  }
+
+  /// 详情弹层：名称过长被省略时在此查看全称；含全路径/类型/大小（文件）
+  Future<void> _showItemDetail(Map<String, dynamic> item) async {
+    final isDir = item['isDir'] == true;
+    final name = item['name']?.toString() ?? '';
+    // 全路径 = 面包屑各级（含云盘名）+ 条目本身
+    final path =
+        '${_routeList.map((r) => r['name']?.toString() ?? '').where((s) => s.isNotEmpty).join('/')}/$name';
+    final size = item['size'];
+    final sizeText = !isDir && size is num && size > 0
+        ? Formatters.formatFileSize(size, 1)
+        : null;
+    if (!mounted) return;
+    await showAppSheet(
+      context,
+      title: '详情',
+      builder: (_) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _detailRow('名称', name),
+            _detailRow('类型', isDir ? '文件夹' : '文件'),
+            if (sizeText != null) _detailRow('大小', sizeText),
+            const SizedBox(height: 6),
+            const Text('路径', style: TextStyle(fontSize: 12, color: AppColors.textWeak)),
+            const SizedBox(height: 6),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+              decoration: BoxDecoration(
+                color: AppColors.pageBg,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SelectableText(
+                      path,
+                      style: const TextStyle(
+                          fontSize: 12.5, height: 1.4, color: AppColors.ink),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  GestureDetector(
+                    onTap: () {
+                      Clipboard.setData(ClipboardData(text: path));
+                      Toast.show('已复制路径');
+                    },
+                    child: const Icon(Icons.copy_rounded, size: 15, color: AppColors.textWeak),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _detailRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 44,
+            child: Text(label, style: const TextStyle(fontSize: 12, color: AppColors.textWeak)),
+          ),
+          Expanded(
+            child: SelectableText(
+              value,
+              style: const TextStyle(
+                  fontSize: 13.5, fontWeight: FontWeight.w500, color: AppColors.textMain),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   /// 传输到：携带源信息直达传输创建页（跳过选源直接选目标）
@@ -251,7 +346,14 @@ class _CloudFilesPageState extends State<CloudFilesPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    // 拦截系统返回（返回键/边缘滑动均为「返回」，无「前进」手势）：
+    // 子目录时返回=回上一层，根目录时才真正退出页面
+    return PopScope(
+      canPop: _routeList.length <= 1,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _goBackUp();
+      },
+      child: Scaffold(
       backgroundColor: AppColors.pageBg,
       appBar: AppBar(
         title: Text(_driveName, style: const TextStyle(fontSize: 16)),
@@ -304,6 +406,7 @@ class _CloudFilesPageState extends State<CloudFilesPage> {
           ],
         ),
       ),
+      ),
     );
   }
 
@@ -354,6 +457,8 @@ class _CloudFilesPageState extends State<CloudFilesPage> {
       child: InkWell(
         // 点击文件不再触发下载/预览（下载请使用 Web 端），仅文件夹可点击进入
         onTap: isDir ? () => _enterFolder(item) : null,
+        // 长按整行弹出操作菜单（与尾部三点入口一致），文件行无 onTap 也靠它触达菜单
+        onLongPress: () => _onItemMenu(item),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           child: Row(
@@ -384,8 +489,9 @@ class _CloudFilesPageState extends State<CloudFilesPage> {
               GestureDetector(
                 onTap: () => _onItemMenu(item),
                 behavior: HitTestBehavior.opaque,
+                // 加大热区（约 46×42），避免误触行本身进入下一层
                 child: const Padding(
-                  padding: EdgeInsets.all(6),
+                  padding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                   child: Icon(Icons.more_horiz, size: 18, color: AppColors.textWeak),
                 ),
               ),

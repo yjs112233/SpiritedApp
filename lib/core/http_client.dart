@@ -92,7 +92,7 @@ class ApiClient {
 
   /// GET 请求：X-IDE = md5(完整 url)
   Future<ApiResult> get(String path,
-      {bool showLoading = false, bool silent = false}) {
+      {bool showLoading = false, bool silent = false, Duration? timeout}) {
     final url = AppConfig.baseUrl + path;
     return _doRequest(
       'GET',
@@ -101,12 +101,13 @@ class ApiClient {
       CryptoUtil.md5Hash(url),
       showLoading: showLoading,
       silent: silent,
+      timeout: timeout,
     );
   }
 
   /// POST 表单（application/x-www-form-urlencoded）
   Future<ApiResult> postForm(String path, Map<String, dynamic>? data,
-      {bool showLoading = true, bool silent = false}) {
+      {bool showLoading = true, bool silent = false, Duration? timeout}) {
     data = data ?? {};
     return _doRequest(
       'POST',
@@ -116,12 +117,13 @@ class ApiClient {
       isJson: false,
       showLoading: showLoading,
       silent: silent,
+      timeout: timeout,
     );
   }
 
   /// POST JSON（application/json）
   Future<ApiResult> postJson(String path, Map<String, dynamic>? data,
-      {bool showLoading = true, bool silent = false}) {
+      {bool showLoading = true, bool silent = false, Duration? timeout}) {
     data = data ?? {};
     return _doRequest(
       'POST',
@@ -131,6 +133,7 @@ class ApiClient {
       isJson: true,
       showLoading: showLoading,
       silent: silent,
+      timeout: timeout,
     );
   }
 
@@ -236,6 +239,7 @@ class ApiClient {
     bool isJson = false,
     bool showLoading = false,
     bool silent = false,
+    Duration? timeout,
   }) async {
     if (showLoading) LoadingManager.show('加载中...');
     try {
@@ -243,7 +247,11 @@ class ApiClient {
       if (method == 'GET') {
         resp = await _dio.get<Object>(
           url,
-          options: Options(headers: _headers(ideMd5)),
+          options: Options(
+            headers: _headers(ideMd5),
+            connectTimeout: timeout,
+            receiveTimeout: timeout,
+          ),
         );
       } else {
         resp = await _dio.post<Object>(
@@ -252,6 +260,8 @@ class ApiClient {
           options: Options(
             contentType: isJson ? 'application/json' : 'application/x-www-form-urlencoded',
             headers: _headers(ideMd5),
+            connectTimeout: timeout,
+            receiveTimeout: timeout,
           ),
         );
       }
@@ -259,11 +269,13 @@ class ApiClient {
       return _handleBusiness(resp, silent: silent);
     } on DioException catch (e) {
       if (showLoading) LoadingManager.hide();
-      final msg = e.type == DioExceptionType.receiveTimeout ||
-              e.type == DioExceptionType.connectionTimeout ||
-              e.type == DioExceptionType.connectionError
-          ? '请求超时，请检查网络'
-          : '网络连接异常';
+      // connectionError = TCP 未建立（断网/DNS 失败/不可达），与超时区分文案
+      final msg = e.type == DioExceptionType.connectionError
+          ? '网络连接不可用，请检查网络设置'
+          : (e.type == DioExceptionType.receiveTimeout ||
+                  e.type == DioExceptionType.connectionTimeout)
+              ? '请求超时，请检查网络'
+              : '网络连接异常';
       if (!silent) Toast.show(msg);
       throw ApiException(e.message ?? '网络异常');
     } catch (e) {
@@ -544,22 +556,19 @@ class _ToastWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 顶部展示：软键盘弹起时不会遮挡提示，并让出状态栏安全区
-    return Positioned(
-      top: 0,
-      left: 0,
-      right: 0,
+    // 屏幕居中展示（对齐 wx.showToast 的 toast 位置）
+    return Positioned.fill(
       child: IgnorePointer(
-        child: Padding(
-          padding: EdgeInsets.only(top: MediaQuery.of(context).padding.top + 12),
-          child: Center(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 32),
             child: TweenAnimationBuilder<double>(
               tween: Tween(begin: 0, end: 1),
               duration: const Duration(milliseconds: 180),
               curve: Curves.easeOut,
               builder: (_, t, child) => Opacity(
                 opacity: t,
-                child: Transform.translate(offset: Offset(0, -8 * (1 - t)), child: child),
+                child: Transform.scale(scale: 0.92 + 0.08 * t, child: child),
               ),
               child: Container(
                 constraints: const BoxConstraints(maxWidth: 300),

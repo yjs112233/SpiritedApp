@@ -232,6 +232,30 @@ class _AccountPageState extends State<AccountPage> {
                       ),
                     ),
                   ),
+                  const SizedBox(height: 16),
+                  // 版本信息（当前版本 + 检查更新 + 历史版本日志）
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => Navigator.pushNamed(context, '/mine/version'),
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text('版本信息',
+                                  style: TextStyle(fontSize: 15, color: AppColors.textMain)),
+                            ),
+                            Icon(Icons.chevron_right, size: 18, color: AppColors.textWeak),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                   const SizedBox(height: 24),
                   // 注销账户
                   Container(

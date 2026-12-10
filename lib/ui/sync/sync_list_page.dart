@@ -7,6 +7,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../api/drive_api.dart';
 import '../../api/transfer_api.dart';
@@ -16,6 +17,7 @@ import '../../core/store.dart';
 import '../../theme.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/common.dart';
+import '../../widgets/flow_indicator.dart';
 import '../../widgets/tab_kit.dart';
 import '../../widgets/timer_plans.dart';
 
@@ -28,6 +30,9 @@ class SyncListPage extends StatefulWidget {
 
 class _SyncListPageState extends State<SyncListPage>
     with WidgetsBindingObserver {
+  /// 同步模式（当前仅单向同步，默认选中；卡中间与"更多"弹层共用）
+  static const _syncModeLabel = '单向同步';
+
   List<Map<String, dynamic>> _list = [];
   bool _loading = true;
   bool _isEmpty = false;
@@ -407,20 +412,65 @@ class _SyncListPageState extends State<SyncListPage>
     }
   }
 
-  /// 更多操作：同步日志 / 定时设置 / 删除任务（运行中不可删）
+  /// 更多操作：同步模式 / 同步日志 / 定时设置 / 删除任务（运行中不可删）
   Future<void> _moreActions(Map<String, dynamic> task) async {
     final canDelete = task['isRunning'] != true;
-    final actions =
-        canDelete ? ['同步日志', '定时设置', '删除任务'] : ['同步日志', '定时设置'];
+    final actions = canDelete
+        ? ['同步模式', '同步日志', '定时设置', '删除任务']
+        : ['同步模式', '同步日志', '定时设置'];
     final idx = await showActionSheet(context, actions: actions);
     if (idx == null) return;
     if (idx == 0) {
-      _openSyncLog(task);
+      _openSyncMode();
     } else if (idx == 1) {
+      _openSyncLog(task);
+    } else if (idx == 2) {
       _openTimerSetting(task);
-    } else if (canDelete && idx == 2) {
+    } else if (canDelete && idx == 3) {
       _deleteSyncTask(task);
     }
+  }
+
+  /// 同步模式选择：当前仅「单向同步」一种，默认选中（预留多模式扩展位）
+  Future<void> _openSyncMode() {
+    return showAppSheet<void>(
+      context,
+      title: '同步模式',
+      builder: (_) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: AppColors.primaryLight,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: const Row(
+            children: [
+              Icon(Icons.sync_alt_rounded, size: 20, color: AppColors.primary),
+              SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _syncModeLabel,
+                      style: TextStyle(
+                          fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.ink),
+                    ),
+                    SizedBox(height: 2),
+                    Text(
+                      '仅将源目录的新增、删除、修改的版本变化同步到目标目录',
+                      style: TextStyle(fontSize: 11.5, color: AppColors.textWeak),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(Icons.check_circle_rounded, size: 20, color: AppColors.primary),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   void _toggleExpand(Map<String, dynamic> task) {
@@ -543,13 +593,11 @@ class _SyncListPageState extends State<SyncListPage>
     );
   }
 
-  int _countWhere(bool Function(Map<String, dynamic> t) test) =>
-      _list.where(test).length;
-
   String _eyebrow() {
+    // 未登录不展示提示语（保留空位行，与其他 Tab 头部高度一致）
+    if (Store.getToken().isEmpty) return '';
     if (_loading || _list.isEmpty) return '自动化文件同步';
-    final running = _countWhere((t) => t['isRunning'] == true);
-    return running > 0 ? '$running 个任务正在同步' : '共 ${_list.length} 个任务';
+    return '共 ${_list.length} 个任务';
   }
 
   Widget _buildTaskCard(Map<String, dynamic> task) {
@@ -587,39 +635,9 @@ class _SyncListPageState extends State<SyncListPage>
             ],
           ),
           const SizedBox(height: 10),
-          // 源/目标两栏
-          Row(
-            children: [
-              Expanded(
-                child: _pathColumn(task['sourceDriveType']?.toString(), task['sourcePath']?.toString()),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Column(
-                  children: [
-                    if (isRunning)
-                      Image.asset('assets/images/running.gif', width: 22, height: 22,
-                          errorBuilder: (_, __, ___) =>
-                              const Icon(Icons.sync, size: 18, color: AppColors.primary)),
-                    const Text('单向同步', style: TextStyle(fontSize: 10, color: AppColors.primary)),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: _pathColumn(task['destDriveType']?.toString(), task['destPath']?.toString()),
-              ),
-            ],
-          ),
+          // 源/目标路径行（与传输卡片一致：等宽胶囊 + 点击查看完整路径）
+          _buildPathRow(task),
           const SizedBox(height: 8),
-          // 富化状态
-          if ((task['statusText'] ?? '').toString().isNotEmpty)
-            Text(
-              task['statusText'].toString(),
-              style: TextStyle(
-                fontSize: 11,
-                color: status == 'relax' ? AppColors.success : AppColors.primary,
-              ),
-            ),
           // 进度条（execute）
           if (status == 'execute') ...[
             const SizedBox(height: 8),
@@ -690,14 +708,30 @@ class _SyncListPageState extends State<SyncListPage>
               ),
           ],
           const SizedBox(height: 10),
-          // 操作行
+          // 操作行：左侧富化状态（同步完成/比对中/下次同步时间等，无则回落创建时间）
           Row(
             children: [
               Expanded(
-                child: Text(
-                  Formatters.formatDateTime(task['createTimeTs'] ?? task['createTime']),
-                  style: const TextStyle(fontSize: 11, color: AppColors.textWeak),
-                ),
+                child: Builder(builder: (_) {
+                  final statusText = (task['statusText'] ?? '').toString();
+                  if (statusText.isEmpty) {
+                    return Text(
+                      Formatters.formatDateTime(task['createTimeTs'] ?? task['createTime']),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11, color: AppColors.textWeak),
+                    );
+                  }
+                  return Text(
+                    statusText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: status == 'relax' ? AppColors.success : AppColors.primary,
+                    ),
+                  );
+                }),
               ),
               if (isRunning) ...[
                 _actionChip('停止', Icons.stop, AppColors.danger, () => _stopSyncTask(task)),
@@ -719,17 +753,141 @@ class _SyncListPageState extends State<SyncListPage>
     );
   }
 
-  Widget _pathColumn(String? driveType, String? path) {
-    return Column(
+  /// 源/目标路径行（与传输卡片 _buildPathRow 一致）：
+  /// 源靠左、目标靠右、箭头居中，两侧等宽胶囊，点击弹层查看完整路径
+  Widget _buildPathRow(Map<String, dynamic> task) {
+    final isRunning = task['isRunning'] == true;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _showFullPathSheet(task),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Flexible(
+            child: _buildPathSide(task['sourceDriveType'], task['sourcePath']),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // 运行中：圆环循环动效（同步语义）；静止：静态对向箭头
+                if (isRunning)
+                  const SyncLoop(size: 22)
+                else
+                  const Icon(Icons.sync_alt_rounded, size: 18, color: AppColors.border),
+                const SizedBox(height: 2),
+                const Text(
+                  _syncModeLabel,
+                  style: TextStyle(fontSize: 10, color: AppColors.primary),
+                ),
+              ],
+            ),
+          ),
+          Flexible(
+            child: _buildPathSide(task['destDriveType'], task['destPath']),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 单侧路径摘要：logo + 固定宽度灰底胶囊，源/目标等宽对称；
+  /// 路径过长时直接截断（无省略号），尾部展开角标提示可点击查看完整路径
+  Widget _buildPathSide(String? driveType, String? path) {
+    final p = (path ?? '').isEmpty ? '/' : path!;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        DriveIcon(driveType: driveType ?? '', size: 28),
-        const SizedBox(height: 4),
-        Text(
-          (path ?? '').isEmpty ? '/' : path!,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 11, color: AppColors.textSub),
+        DriveIcon(driveType: driveType ?? '', size: 15),
+        const SizedBox(width: 4),
+        Container(
+          width: 96,
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            color: AppColors.pageBg,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  p,
+                  maxLines: 1,
+                  overflow: TextOverflow.clip,
+                  style: const TextStyle(fontSize: 11.5, color: AppColors.textSub),
+                ),
+              ),
+              const SizedBox(width: 2),
+              const Icon(Icons.unfold_more, size: 10, color: AppColors.textWeak),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 完整路径弹层（源/目标全称 + 复制，与传输卡片一致）
+  void _showFullPathSheet(Map<String, dynamic> task) {
+    showAppSheet(
+      context,
+      title: '同步路径',
+      builder: (_) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _fullPathItem(task['sourceDriveType'], task['sourcePath'], '源路径'),
+            const SizedBox(height: 16),
+            _fullPathItem(task['destDriveType'], task['destPath'], '目标路径'),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _fullPathItem(String? driveType, String? path, String label) {
+    final p = (path ?? '').isEmpty ? '/' : path!;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text(label, style: const TextStyle(fontSize: 12, color: AppColors.textWeak)),
+            const SizedBox(width: 6),
+            DriveIcon(driveType: driveType ?? '', size: 16),
+            const SizedBox(width: 4),
+            Expanded(
+              child: Text(
+                driveTypeNames[driveType] ?? '云盘',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: kTabInk),
+              ),
+            ),
+            GestureDetector(
+              onTap: () {
+                Clipboard.setData(ClipboardData(text: p));
+                Toast.show('已复制$label');
+              },
+              child: const Icon(Icons.copy_rounded, size: 15, color: AppColors.textWeak),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          decoration: BoxDecoration(
+            color: AppColors.pageBg,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: SelectableText(
+            p,
+            style: const TextStyle(fontSize: 12.5, height: 1.4, color: AppColors.ink),
+          ),
         ),
       ],
     );

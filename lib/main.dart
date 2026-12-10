@@ -15,6 +15,7 @@ import 'ui/transfer/transfer_detail_page.dart';
 import 'ui/sync/sync_create_page.dart';
 import 'ui/mine/profile_edit_page.dart';
 import 'ui/mine/account_page.dart';
+import 'ui/mine/version_page.dart';
 import 'ui/order/order_list_page.dart';
 import 'ui/gift/gift_list_page.dart';
 import 'ui/cloud/oauth_page.dart';
@@ -80,6 +81,7 @@ class SpiritedApp extends StatelessWidget {
           '/sync/create': (_) => const SyncCreatePage(),
           '/mine/edit': (_) => const ProfileEditPage(),
           '/mine/account': (_) => const AccountPage(),
+          '/mine/version': (_) => const VersionPage(),
           '/order/list': (_) => const OrderListPage(),
           '/gift/list': (_) => const GiftListPage(),
           '/oauth': (_) => const OauthPage(),

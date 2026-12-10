@@ -1142,11 +1142,15 @@ class SheetHandle extends StatelessWidget {
 
 IconData _actionIcon(String action) {
   if (action.contains('删除')) return Icons.delete_outline_rounded;
+  if (action.contains('打开')) return Icons.folder_open_rounded;
+  if (action.contains('传输到')) return Icons.drive_file_move_outline;
   if (action.contains('刷新')) return Icons.refresh_rounded;
   if (action.contains('名称') || action.contains('重命名') || action.contains('修改')) {
     return Icons.edit_outlined;
   }
   if (action.contains('详情')) return Icons.article_outlined;
+  if (action.contains('同步模式')) return Icons.sync_alt_rounded;
+  if (action.contains('同步日志')) return Icons.history_rounded;
   if (action.contains('续传') || action.contains('恢复') || action.contains('同步')) {
     return Icons.play_arrow_rounded;
   }

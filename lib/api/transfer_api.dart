@@ -48,7 +48,10 @@ class TransferApi {
   static Future<List<dynamic>> getTransferList({bool silent = false}) async {
     final result = await _req.postJson('/task/transfer/list', {
       'uuid': Formatters.getUuid(),
-    }, showLoading: false, silent: silent);
+    },
+        showLoading: false,
+        silent: silent,
+        timeout: const Duration(seconds: 15));
     if (result.data is List) return result.data;
     // 轮询/静默失败（code 100 等）返回空列表，由调用方按缓存兜底
     return [];
@@ -146,7 +149,10 @@ class TransferApi {
   static Future<List<dynamic>> getSyncList({bool silent = false}) async {
     final result = await _req.postJson('/task/sync/list', {
       'uuid': Formatters.getUuid(),
-    }, showLoading: false, silent: silent);
+    },
+        showLoading: false,
+        silent: silent,
+        timeout: const Duration(seconds: 15));
     if (result.data is List) return result.data;
     return [];
   }

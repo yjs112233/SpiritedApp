@@ -19,6 +19,7 @@ class Store {
   static const String transferListKey = 'cache_transfer_list';
   static const String syncListKey = 'cache_sync_list';
   static const String tokenExpiredKey = 'tokenExpired';
+  static const String ignoredUpdateKey = 'ignored_update_version';
 
   static SharedPreferences? _prefs;
 
@@ -42,6 +43,14 @@ class Store {
   static bool get tokenExpired => _p.getBool(tokenExpiredKey) ?? false;
 
   static set tokenExpired(bool v) => _p.setBool(tokenExpiredKey, v);
+
+  // ===================== 版本更新 =====================
+
+  /// 用户已「稍后再说」忽略的 versionCode（非强更版本每次冷启动不重复骚扰）
+  static int getIgnoredUpdateVersion() => _p.getInt(ignoredUpdateKey) ?? 0;
+
+  static void setIgnoredUpdateVersion(int versionCode) =>
+      _p.setInt(ignoredUpdateKey, versionCode);
 
   // ===================== 用户信息 =====================
 

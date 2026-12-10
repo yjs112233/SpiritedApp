@@ -36,7 +36,8 @@ class _CloudAddEntry {
 const List<_CloudAddEntry> _allDrives = [
   _CloudAddEntry('alicloud', '阿里云盘', 'oauth'),
   _CloudAddEntry('baidu', '百度网盘', 'oauth'),
-  _CloudAddEntry('drive115', '115网盘', 'pkce'),
+  // 2026-12 改 OAuth2 网页授权（后端 Drive115AuthApi 已支持授权码模式）；pkce 扫码通道后端仍保留
+  _CloudAddEntry('drive115', '115网盘', 'oauth'),
   _CloudAddEntry('thunder', '迅雷云盘', 'oauth'),
   _CloudAddEntry('quark', '夸克网盘', 'pkce'),
   _CloudAddEntry('guangya', '光鸭云盘', 'pkce'),
