@@ -1,7 +1,7 @@
 /// 登录页 v4（2026-12-10 视觉重做，登录逻辑未变）
 ///
-/// 布局：整页淡蓝氛围渐变 + 柔光；品牌区左对齐（logo 底座 + 「欢迎使用 / QianClouds」
-/// 大字标 + slogan），表单为白色大圆角悬浮卡片沉底。
+/// 布局：整页淡蓝氛围渐变 + 顶部居中柔光；品牌区居中对称（光环 logo → QianClouds 大字标
+/// → 两侧细线 slogan → 三枚功能胶囊），表单为白色大圆角悬浮卡片沉底。
 /// 卡内顺序：模式标题/说明 → 输入框 → 协议 → 主按钮 → 其他登录方式（胶囊入口）。
 /// 输入框为浅灰填充无描边（聚焦主色描边），「获取验证码」内嵌在验证码输入框尾部。
 /// 小屏/键盘弹起时品牌区 FittedBox 等比缩小、整页可滚动，不溢出不遮挡。
@@ -284,7 +284,11 @@ class _LoginPageState extends State<LoginPage> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         LoginBackdrop.buildTopBar(context),
-                        Expanded(child: LoginBackdrop.buildBrandZone()),
+                        // 矮屏用紧凑品牌区，保证表单卡片尽量首屏可见
+                        Expanded(
+                          child: LoginBackdrop.buildBrandZone(
+                              compact: constraints.maxHeight < 720),
+                        ),
                         _buildBottomZone(),
                       ],
                     ),
@@ -824,15 +828,20 @@ class LoginBackdrop {
             ),
           ),
         ),
-        Positioned(
-          top: -120,
-          right: -110,
-          child: glow(340, const Color(0xFF6D9AFF).withValues(alpha: 0.38)),
+        // 顶部居中柔光（与居中品牌区呼应）+ 左右对称的弱光点缀
+        Align(
+          alignment: const Alignment(0, -1.25),
+          child: glow(460, const Color(0xFF6D9AFF).withValues(alpha: 0.34)),
         ),
         Positioned(
-          top: 150,
-          left: -150,
-          child: glow(300, Colors.white.withValues(alpha: 0.85)),
+          top: 210,
+          left: -170,
+          child: glow(300, Colors.white.withValues(alpha: 0.8)),
+        ),
+        Positioned(
+          top: 210,
+          right: -170,
+          child: glow(300, Colors.white.withValues(alpha: 0.8)),
         ),
       ],
     );
@@ -862,49 +871,93 @@ class LoginBackdrop {
     );
   }
 
-  /// 品牌区：左对齐 —— logo 白色底座 + 「欢迎使用 / QianClouds」大字标 + slogan
-  /// （垂直略偏下贴近表单卡片；空间不足时等比缩小防重叠）
-  static Widget buildBrandZone() {
-    return Align(
-      alignment: const Alignment(-1, 0.35),
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        alignment: Alignment.centerLeft,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(28, 12, 28, 22),
-          child: Column(
+  /// 品牌区：居中对称 —— 光环 logo → QianClouds 大字标 → 两侧细线 slogan → 功能胶囊。
+  /// [compact]（矮屏/注册页长表单）时缩小光环并隐藏功能胶囊；空间不足时再等比缩小防重叠。
+  static Widget buildBrandZone({bool compact = false}) {
+    final halo = compact ? 112.0 : 156.0;
+    final tile = compact ? 68.0 : 84.0;
+
+    Widget ring(double size, double alpha) => Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: Colors.white.withValues(alpha: alpha),
+          ),
+        );
+
+    Widget hairline(bool leftSide) => Container(
+          width: 26,
+          height: 1,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: leftSide ? Alignment.centerLeft : Alignment.centerRight,
+              end: leftSide ? Alignment.centerRight : Alignment.centerLeft,
+              colors: [AppColors.textWeak.withValues(alpha: 0), AppColors.textWeak],
+            ),
+          ),
+        );
+
+    Widget chip(IconData icon, String text) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.72),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: Colors.white),
+          ),
+          child: Row(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 68,
-                height: 68,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(22),
-                  boxShadow: [
-                    BoxShadow(
-                      color: _gradStart.withValues(alpha: 0.16),
-                      blurRadius: 20,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
-                ),
-                child: Image.asset('assets/images/logo0.png', fit: BoxFit.contain),
-              ),
-              const SizedBox(height: 22),
-              const Text(
-                '欢迎使用',
-                style: TextStyle(
-                  fontSize: 15,
+              Icon(icon, size: 14, color: AppColors.primary),
+              const SizedBox(width: 5),
+              Text(
+                text,
+                style: const TextStyle(
+                  fontSize: 12,
                   height: 1.2,
                   fontWeight: FontWeight.w600,
                   color: AppColors.textSub,
-                  letterSpacing: 1,
                 ),
               ),
-              const SizedBox(height: 2),
+            ],
+          ),
+        );
+
+    return Align(
+      alignment: const Alignment(0, -0.1),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(24, 4, 24, compact ? 18 : 26),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // logo：两层半透明光环 + 白色圆角底座
+              Stack(
+                alignment: Alignment.center,
+                children: [
+                  ring(halo, 0.38),
+                  ring(halo * 0.76, 0.62),
+                  Container(
+                    width: tile,
+                    height: tile,
+                    padding: EdgeInsets.all(tile * 0.15),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(tile * 0.32),
+                      boxShadow: [
+                        BoxShadow(
+                          color: _gradStart.withValues(alpha: 0.20),
+                          blurRadius: 24,
+                          offset: const Offset(0, 10),
+                        ),
+                      ],
+                    ),
+                    child: Image.asset('assets/images/logo0.png', fit: BoxFit.contain),
+                  ),
+                ],
+              ),
+              SizedBox(height: compact ? 8 : 12),
               // 字标：Qian 墨色 + Clouds 品牌蓝（数字/拉丁专用字体）
               Text.rich(
                 TextSpan(
@@ -913,7 +966,7 @@ class LoginBackdrop {
                     TextSpan(text: 'Clouds', style: TextStyle(color: AppColors.primary)),
                   ],
                   style: AppText.num(
-                    42,
+                    compact ? 36 : 42,
                     color: _titleInk,
                     weight: FontWeight.w700,
                     height: 1.15,
@@ -922,15 +975,37 @@ class LoginBackdrop {
                 ),
               ),
               const SizedBox(height: 8),
-              const Text(
-                '让多云数据更安全、更自由',
-                style: TextStyle(
-                  fontSize: 13.5,
-                  height: 1.3,
-                  color: AppColors.textSub,
-                  letterSpacing: 1.5,
-                ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  hairline(true),
+                  const SizedBox(width: 10),
+                  const Text(
+                    '让多云数据更安全、更自由',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      height: 1.3,
+                      color: AppColors.textSub,
+                      letterSpacing: 1.5,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  hairline(false),
+                ],
               ),
+              if (!compact) ...[
+                const SizedBox(height: 18),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    chip(Icons.cloud_queue_rounded, '多云管理'),
+                    const SizedBox(width: 8),
+                    chip(Icons.swap_horiz_rounded, '网盘互传'),
+                    const SizedBox(width: 8),
+                    chip(Icons.sync_rounded, '定时同步'),
+                  ],
+                ),
+              ],
             ],
           ),
         ),

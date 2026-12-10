@@ -168,7 +168,7 @@ class _RegisterPageState extends State<RegisterPage> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         LoginBackdrop.buildTopBar(context),
-                        Expanded(child: LoginBackdrop.buildBrandZone()),
+                        Expanded(child: LoginBackdrop.buildBrandZone(compact: true)),
                         _buildFormZone(),
                       ],
                     ),

@@ -557,8 +557,12 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
   Widget _buildCards() {
     return Column(
       children: [
-        SizedBox(
-          height: 240,
+        // 紧凑卡高随选中卡自适应：带限时促销条的卡多一行，切换时高度平滑过渡，
+        // 无促销的卡不会因为同排有促销卡而留白
+        AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          height: _cardHeight(_cards[_activeIndex]),
           child: PageView.builder(
             controller: _pageController,
             itemCount: _cards.length,
@@ -574,7 +578,13 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
                     curve: Curves.ease,
                   );
                 },
-                child: _buildCard(card, active: i == _activeIndex),
+                // 每张卡按自身高度布局（两侧露出的邻卡若更高，超出部分由 PageView 裁掉）
+                child: OverflowBox(
+                  alignment: Alignment.topCenter,
+                  minHeight: _cardHeight(card),
+                  maxHeight: _cardHeight(card),
+                  child: _buildCard(card, active: i == _activeIndex),
+                ),
               );
             },
           ),
@@ -599,8 +609,19 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
     );
   }
 
-  /// 套餐卡片（对齐 Tab 页设计语言）：
-  /// 头部图标 + 名称/副标题 + 角标；中部配额大字（按量卡右侧带份数步进）；底部价格与限时促销。
+  /// 促销倒计时剩余毫秒：b 卡新客窗口优先，其次活动卡 endTimeTs；无促销为 0
+  int _promoRemainMs(Map<String, dynamic> card) {
+    if (_seqOf(card) == 'b' && _newUserWindowActive && _newUserDeadline != null) {
+      return _newUserDeadline! - _nowMs;
+    }
+    return _endRemainMs(card);
+  }
+
+  /// 卡片高度（含外边距）：有限时促销条时多一行
+  double _cardHeight(Map<String, dynamic> card) => _promoRemainMs(card) > 0 ? 186 : 158;
+
+  /// 套餐卡片（紧凑版，对齐 Tab 页设计语言）：
+  /// 头部图标 + 名称/副标题 + 角标 → 配额大字（按量卡右侧带份数步进）→ 价格 → 限时促销条。
   /// 有效期/最高速度不在卡内重复，统一由下方「本套餐权益」展示。
   /// 选中态：主题色描边 + 彩色投影；非选中：轻微缩小，突出当前卡。
   Widget _buildCard(Map<String, dynamic> card, {required bool active}) {
@@ -612,8 +633,7 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
     final stepperVisible = _multiStepperVisible(card);
     final upgrade = _upgradeEntry(card);
     final multiBuy = _multiBuyVisible(card);
-    final showNewUserPromo = _seqOf(card) == 'b' && _newUserWindowActive;
-    final endRemain = _endRemainMs(card);
+    final promoRemain = _promoRemainMs(card);
 
     return AnimatedScale(
       scale: active ? 1 : 0.94,
@@ -624,7 +644,7 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
         margin: const EdgeInsets.fromLTRB(6, 4, 6, 8),
         decoration: BoxDecoration(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: BorderRadius.circular(20),
           border: Border.all(
             color: active ? color.withValues(alpha: 0.55) : AppColors.border,
             width: active ? 1.5 : 1,
@@ -632,9 +652,9 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
           boxShadow: active
               ? [
                   BoxShadow(
-                    color: color.withValues(alpha: 0.20),
-                    blurRadius: 22,
-                    offset: const Offset(0, 8),
+                    color: color.withValues(alpha: 0.18),
+                    blurRadius: 18,
+                    offset: const Offset(0, 6),
                   ),
                 ]
               : kTabSoftShadow,
@@ -644,11 +664,11 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
           children: [
             // 右上角主题色弱光斑，只做点缀
             Positioned(
-              right: -36,
-              top: -44,
+              right: -34,
+              top: -46,
               child: Container(
-                width: 130,
-                height: 130,
+                width: 116,
+                height: 116,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: color.withValues(alpha: 0.10),
@@ -656,7 +676,7 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -664,14 +684,14 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
                   Row(
                     children: [
                       Container(
-                        width: 36,
-                        height: 36,
+                        width: 34,
+                        height: 34,
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
                           color: color.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius: BorderRadius.circular(11),
                         ),
-                        child: Icon(Icons.workspace_premium_rounded, size: 19, color: color),
+                        child: Icon(Icons.workspace_premium_rounded, size: 18, color: color),
                       ),
                       const SizedBox(width: 10),
                       Expanded(
@@ -683,20 +703,20 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
-                                fontSize: 16,
+                                fontSize: 15.5,
+                                height: 1.25,
                                 fontWeight: FontWeight.w800,
                                 color: kTabInk,
                               ),
                             ),
-                            if (subtitle.isNotEmpty) ...[
-                              const SizedBox(height: 2),
+                            if (subtitle.isNotEmpty)
                               Text(
                                 subtitle,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 11.5, color: AppColors.textWeak),
+                                style: const TextStyle(
+                                    fontSize: 11, height: 1.3, color: AppColors.textWeak),
                               ),
-                            ],
                           ],
                         ),
                       ),
@@ -706,31 +726,13 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
                       ],
                     ],
                   ),
-                  const SizedBox(height: 18),
-                  // 配额：b 卡为份数步进，其余为静态大字
-                  Text(stepperVisible ? '传输配额 · 可叠加购买' : '传输配额', style: AppText.overline),
-                  const SizedBox(height: 6),
-                  if (stepperVisible)
-                    _buildSizeStepper(card, color)
-                  else
-                    Text(
-                      _sizeOf(card),
-                      style: TextStyle(
-                        fontSize: 34,
-                        height: 1.1,
-                        fontWeight: FontWeight.w800,
-                        color: color,
-                      ),
-                    ),
                   const Spacer(),
+                  _buildSizeRow(card, color, stepper: stepperVisible),
+                  const SizedBox(height: 6),
                   _buildPriceLine(card, multiBuy: multiBuy, upgrade: upgrade),
-                  if (showNewUserPromo || endRemain > 0) ...[
-                    const SizedBox(height: 8),
-                    _buildPromoBar(
-                      showNewUserPromo && _newUserDeadline != null
-                          ? _newUserDeadline! - _nowMs
-                          : endRemain,
-                    ),
+                  if (promoRemain > 0) ...[
+                    const SizedBox(height: 6),
+                    _buildPromoBar(promoRemain),
                   ],
                 ],
               ),
@@ -760,62 +762,77 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
     );
   }
 
-  /// 按量卡配额行：左侧单份配额大字，右侧胶囊份数步进（− N份 +）。
-  /// N 同时联动卡内价格与下方权益栏的总配额。
-  Widget _buildSizeStepper(Map<String, dynamic> card, Color color) {
-    return Row(
-      children: [
-        // 窄屏下大字等比缩小而不截断
-        Expanded(
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              _sizeOf(card),
-              maxLines: 1,
-              style: TextStyle(
-                fontSize: 34,
-                height: 1.1,
-                fontWeight: FontWeight.w800,
-                color: color,
+  /// 配额行：左侧配额大字 + 同基线小标签（「传输配额」，按量卡为「/ 份」）；
+  /// 按量卡右侧为胶囊份数步进（− N份 +），N 同时联动卡内价格与下方权益栏的总配额。
+  Widget _buildSizeRow(Map<String, dynamic> card, Color color, {required bool stepper}) {
+    return SizedBox(
+      height: 34,
+      child: Row(
+        children: [
+          // 窄屏下大字等比缩小而不截断
+          Expanded(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  Text(
+                    _sizeOf(card),
+                    style: TextStyle(
+                      fontSize: 28,
+                      height: 1.1,
+                      fontWeight: FontWeight.w800,
+                      color: color,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    stepper ? '/ 份' : '传输配额',
+                    style: const TextStyle(fontSize: 11.5, color: AppColors.textWeak),
+                  ),
+                ],
               ),
             ),
           ),
-        ),
-        const SizedBox(width: 8),
-        Container(
-          padding: const EdgeInsets.all(3),
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.10),
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _stepBtn(Icons.remove_rounded, color,
-                  _multiNum > 1 ? () => _multiStep(-1) : null),
-              ConstrainedBox(
-                constraints: const BoxConstraints(minWidth: 40),
-                child: Text(
-                  '$_multiNum份',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w800,
-                    color: kTabInk,
-                  ),
-                ),
+          if (stepper) ...[
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(18),
               ),
-              _stepBtn(Icons.add_rounded, color,
-                  _multiNum < _kMultiBuyMax ? () => _multiStep(1) : null),
-            ],
-          ),
-        ),
-      ],
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _stepBtn(Icons.remove_rounded, color,
+                      _multiNum > 1 ? () => _multiStep(-1) : null),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minWidth: 36),
+                    child: Text(
+                      '$_multiNum份',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: kTabInk,
+                      ),
+                    ),
+                  ),
+                  _stepBtn(Icons.add_rounded, color,
+                      _multiNum < _kMultiBuyMax ? () => _multiStep(1) : null),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 
-  /// 步进按钮：30 白底圆形；到达上下限（onTap 为 null）时置灰
+  /// 步进按钮：28 白底圆形；到达上下限（onTap 为 null）时置灰
   Widget _stepBtn(IconData icon, Color color, VoidCallback? onTap) {
     return Material(
       color: onTap == null ? Colors.white.withValues(alpha: 0.55) : Colors.white,
@@ -824,9 +841,9 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
       child: InkWell(
         onTap: onTap,
         child: SizedBox(
-          width: 30,
-          height: 30,
-          child: Icon(icon, size: 17, color: onTap == null ? AppColors.btnDisabled : color),
+          width: 28,
+          height: 28,
+          child: Icon(icon, size: 16, color: onTap == null ? AppColors.btnDisabled : color),
         ),
       ),
     );
@@ -863,7 +880,7 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
         Text(
           main,
           style: const TextStyle(
-              fontSize: 22, fontWeight: FontWeight.w800, color: AppColors.danger),
+              fontSize: 20, height: 1.2, fontWeight: FontWeight.w800, color: AppColors.danger),
         ),
         if (upgrade != null || multiBuy) ...[
           const SizedBox(width: 4),
@@ -881,7 +898,7 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
     return Align(
       alignment: Alignment.centerLeft,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         decoration: BoxDecoration(
           color: AppColors.danger.withValues(alpha: 0.08),
           borderRadius: BorderRadius.circular(20),
@@ -891,12 +908,19 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
           children: [
             const Icon(Icons.timer_outlined, size: 12, color: AppColors.danger),
             const SizedBox(width: 4),
-            Text(
-              '限时优惠 剩余 ${_fmtRemain(remainMs)}',
-              style: const TextStyle(
-                fontSize: 11,
-                color: AppColors.danger,
-                fontWeight: FontWeight.w600,
+            // 窄屏/大字号下等比缩小，不溢出
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '限时优惠 剩余 ${_fmtRemain(remainMs)}',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: AppColors.danger,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ),
             ),
           ],
