@@ -944,7 +944,7 @@ class _TransferListPageState extends State<TransferListPage>
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const _PulseDot(),
+                          const PulseDot(),
                           const SizedBox(width: 5),
                           Text(
                             task['statusLabel']?.toString() ?? '运行中',
@@ -1417,57 +1417,6 @@ class _TransferListPageState extends State<TransferListPage>
             style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w500, color: AppColors.warning),
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// 运行中信号点：荧光绿实心点 + 向外扩散淡出的光环（1.6s 循环）
-class _PulseDot extends StatefulWidget {
-  const _PulseDot();
-
-  @override
-  State<_PulseDot> createState() => _PulseDotState();
-}
-
-class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixin {
-  late final AnimationController _c =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 1600))..repeat();
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 10,
-      height: 10,
-      child: AnimatedBuilder(
-        animation: _c,
-        builder: (_, __) {
-          final t = Curves.easeOut.transform(_c.value);
-          return Stack(
-            alignment: Alignment.center,
-            children: [
-              Container(
-                width: 5 + 5 * t,
-                height: 5 + 5 * t,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: AppColors.lime.withValues(alpha: 0.55 * (1 - t)),
-                ),
-              ),
-              Container(
-                width: 5,
-                height: 5,
-                decoration: const BoxDecoration(shape: BoxShape.circle, color: AppColors.lime),
-              ),
-            ],
-          );
-        },
       ),
     );
   }

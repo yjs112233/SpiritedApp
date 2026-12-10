@@ -606,6 +606,10 @@ class _SyncListPageState extends State<SyncListPage>
     final statusColor = Color(task['statusColor'] is int ? task['statusColor'] : 0xFFCCCCCC);
     final percent = (task['percent'] as num?)?.toDouble() ?? 0;
 
+    // 正在干活的任务（准备/比对/同步）走专属卡面；relax「待执行」只是在等下一次
+    // 定时触发，仍用白卡，避免定时任务常年高亮、失去「一眼定位」的意义
+    if (_isActive(status)) return _buildActiveCard(task, status!, percent);
+
     return TabCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -664,48 +668,7 @@ class _SyncListPageState extends State<SyncListPage>
               ),
             ),
             if (task['expanded'] == true)
-              Container(
-                margin: const EdgeInsets.only(top: 6),
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: AppColors.pageBg,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Column(
-                  children: [
-                    for (final it in task['streamItems'] as List)
-                      if (it is Map)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 3),
-                          child: Row(
-                            children: [
-                              Icon(
-                                it['dir'] == true ? Icons.folder : Icons.insert_drive_file_outlined,
-                                size: 13,
-                                color: it['dir'] == true ? AppColors.folder : AppColors.textWeak,
-                              ),
-                              const SizedBox(width: 5),
-                              Expanded(
-                                child: Text(
-                                  it['filename']?.toString() ?? '',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: it['isRunning'] == true ? AppColors.textMain : AppColors.textWeak,
-                                  ),
-                                ),
-                              ),
-                              Text(
-                                '${it['sizeText']} ${it['percent']}%',
-                                style: const TextStyle(fontSize: 11, color: AppColors.textWeak),
-                              ),
-                            ],
-                          ),
-                        ),
-                  ],
-                ),
-              ),
+              _buildStreamPanel(task['streamItems'] as List, AppColors.pageBg),
           ],
           const SizedBox(height: 10),
           // 操作行：左侧富化状态（同步完成/比对中/下次同步时间等，无则回落创建时间）
@@ -753,9 +716,280 @@ class _SyncListPageState extends State<SyncListPage>
     );
   }
 
+  /// execute 文件明细面板（[bg]：白卡上用页面灰底，运行态有色卡面上用白底）
+  Widget _buildStreamPanel(List items, Color bg) {
+    return Container(
+      margin: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        children: [
+          for (final it in items)
+            if (it is Map)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 3),
+                child: Row(
+                  children: [
+                    Icon(
+                      it['dir'] == true ? Icons.folder : Icons.insert_drive_file_outlined,
+                      size: 13,
+                      color: it['dir'] == true ? AppColors.folder : AppColors.textWeak,
+                    ),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        it['filename']?.toString() ?? '',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: it['isRunning'] == true ? AppColors.textMain : AppColors.textWeak,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '${it['sizeText']} ${it['percent']}%',
+                      style: const TextStyle(fontSize: 11, color: AppColors.textWeak),
+                    ),
+                  ],
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+
+  // ===================== 运行态任务卡 =====================
+
+  /// 同步专属色：靛紫（与传输运行态卡的品牌蓝同属冷色、相邻色相，一眼可分）
+  static const Color _violet = Color(0xFF6B5BEF);
+  static const List<Color> _violetGradient = [Color(0xFF9D8CFF), Color(0xFF6B5BEF)];
+
+  static bool _isActive(String? status) =>
+      status == 'init' || status == 'compare' || status == 'execute';
+
+  /// 运行态同步任务卡：与传输运行态卡同一套「晨雾」浅色卡面语言
+  /// （淡渐变底 + 柔光晕 + 描边 + 投影 + 实心状态胶囊），但做了两处区分：
+  /// 1. 色相：传输是品牌蓝→青绿，同步是靛紫→淡蓝；
+  /// 2. 进度形态：传输是大号百分比 + 横向流光进度条（线性搬运），
+  ///    同步是环形进度（循环同步语义）—— 同步中显示百分比圆环，
+  ///    准备/比对阶段无进度时为旋转的不确定圆环 + 阶段图标。
+  /// 仅改视觉：展示字段与按钮回调和白卡完全一致。
+  Widget _buildActiveCard(Map<String, dynamic> task, String status, double percent) {
+    final isExecute = status == 'execute';
+    final hasItems = isExecute && (task['streamItems'] as List).isNotEmpty;
+    final expanded = task['expanded'] == true;
+    final statusText = (task['statusText'] ?? '').toString();
+    final speed = (task['speed'] ?? '').toString();
+
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(kTabCardRadius),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFFF0EDFF), Color(0xFFF8F7FF), Color(0xFFEAF2FF)],
+          stops: [0, 0.55, 1],
+        ),
+        border: Border.all(color: _violet.withValues(alpha: 0.22), width: 1.2),
+        boxShadow: [
+          BoxShadow(
+            color: _violet.withValues(alpha: 0.15),
+            blurRadius: 22,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Stack(
+        children: [
+          // 柔光晕：左上靛紫、右下品牌蓝（与传输卡的 右上/左下 布局镜像）
+          Positioned(left: -80, top: -100, child: _glow(240, const Color(0xFF9D8CFF), 0.28)),
+          Positioned(right: -80, bottom: -110, child: _glow(230, const Color(0xFF6C96FF), 0.20)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // 任务名 + 状态胶囊
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        task['name']?.toString() ?? '同步任务',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: kTabInk),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(7, 3, 9, 3),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(colors: _violetGradient),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const PulseDot(),
+                          const SizedBox(width: 5),
+                          Text(
+                            task['statusLabel']?.toString() ?? '同步中',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                // 环形进度（左） + 速度 / 富化状态（右）
+                Row(
+                  children: [
+                    _SyncRing(
+                      value: isExecute ? percent / 100 : null,
+                      colors: _violetGradient,
+                      child: isExecute
+                          ? Row(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.baseline,
+                              textBaseline: TextBaseline.alphabetic,
+                              children: [
+                                Text(
+                                  percent >= 100 ? '100' : percent.toStringAsFixed(percent < 10 ? 1 : 0),
+                                  style: AppText.num(19, color: kTabInk, weight: FontWeight.w700, height: 1.0),
+                                ),
+                                Text('%', style: AppText.num(10, color: _violet, height: 1.0)),
+                              ],
+                            )
+                          : Icon(
+                              status == 'compare'
+                                  ? Icons.compare_arrows_rounded
+                                  : Icons.hourglass_top_rounded,
+                              size: 22,
+                              color: _violet,
+                            ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (isExecute && speed.isNotEmpty) ...[
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.bolt_rounded, size: 16, color: _violet),
+                                const SizedBox(width: 1),
+                                Text('$speed/s', style: AppText.num(18, color: _violet)),
+                              ],
+                            ),
+                            const SizedBox(height: 3),
+                          ],
+                          // 富化状态（比对项数/同步进度等，无则回落创建时间）
+                          Text(
+                            statusText.isNotEmpty
+                                ? statusText
+                                : Formatters.formatDateTime(task['createTimeTs'] ?? task['createTime']),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12, height: 1.4, color: AppColors.textSub),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                // 源/目标路径
+                _buildPathRow(task, tint: _violet),
+                // execute 文件明细（展开后展示）：白色内嵌面板
+                if (hasItems && expanded) _buildStreamPanel(task['streamItems'] as List, Colors.white),
+                const SizedBox(height: 12),
+                // 操作行：展开明细靠左（有明细时），停止 / 更多靠右
+                Row(
+                  children: [
+                    if (hasItems)
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () => _toggleExpand(task),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                expanded ? '收起明细' : '展开明细',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                  color: _violet,
+                                ),
+                              ),
+                              Icon(
+                                expanded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
+                                size: 14,
+                                color: _violet,
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    else
+                      const Spacer(),
+                    TabActionButton(
+                      label: '停止',
+                      icon: Icons.stop,
+                      color: AppColors.danger,
+                      background: Colors.white,
+                      onTap: () => _stopSyncTask(task),
+                    ),
+                    const SizedBox(width: 8),
+                    TabActionButton(
+                      icon: Icons.more_horiz,
+                      color: AppColors.textSub,
+                      background: Colors.white,
+                      onTap: () => _moreActions(task),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 柔光晕：中心 [alpha] 浓度的 [color]，向边缘径向渐隐
+  static Widget _glow(double size, Color color, double alpha) {
+    return IgnorePointer(
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: RadialGradient(
+            colors: [color.withValues(alpha: alpha), color.withValues(alpha: 0)],
+          ),
+        ),
+      ),
+    );
+  }
+
   /// 源/目标路径行（与传输卡片 _buildPathRow 一致）：
   /// 源靠左、目标靠右、箭头居中，两侧等宽胶囊，点击弹层查看完整路径
-  Widget _buildPathRow(Map<String, dynamic> task) {
+  ///
+  /// [tint]：位于运行态有色卡面上时传入卡片主色 —— 胶囊改白底、
+  /// 中间指示与模式文字跟随该色
+  Widget _buildPathRow(Map<String, dynamic> task, {Color? tint}) {
     final isRunning = task['isRunning'] == true;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -765,7 +999,7 @@ class _SyncListPageState extends State<SyncListPage>
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Flexible(
-            child: _buildPathSide(task['sourceDriveType'], task['sourcePath']),
+            child: _buildPathSide(task['sourceDriveType'], task['sourcePath'], onTint: tint != null),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -774,19 +1008,19 @@ class _SyncListPageState extends State<SyncListPage>
               children: [
                 // 运行中：圆环循环动效（同步语义）；静止：静态对向箭头
                 if (isRunning)
-                  const SyncLoop(size: 22)
+                  SyncLoop(size: 22, color: tint ?? AppColors.primary)
                 else
                   const Icon(Icons.sync_alt_rounded, size: 18, color: AppColors.border),
                 const SizedBox(height: 2),
-                const Text(
+                Text(
                   _syncModeLabel,
-                  style: TextStyle(fontSize: 10, color: AppColors.primary),
+                  style: TextStyle(fontSize: 10, color: tint ?? AppColors.primary),
                 ),
               ],
             ),
           ),
           Flexible(
-            child: _buildPathSide(task['destDriveType'], task['destPath']),
+            child: _buildPathSide(task['destDriveType'], task['destPath'], onTint: tint != null),
           ),
         ],
       ),
@@ -795,7 +1029,7 @@ class _SyncListPageState extends State<SyncListPage>
 
   /// 单侧路径摘要：logo + 固定宽度灰底胶囊，源/目标等宽对称；
   /// 路径过长时直接截断（无省略号），尾部展开角标提示可点击查看完整路径
-  Widget _buildPathSide(String? driveType, String? path) {
+  Widget _buildPathSide(String? driveType, String? path, {bool onTint = false}) {
     final p = (path ?? '').isEmpty ? '/' : path!;
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -806,7 +1040,7 @@ class _SyncListPageState extends State<SyncListPage>
           width: 96,
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           decoration: BoxDecoration(
-            color: AppColors.pageBg,
+            color: onTint ? Colors.white.withValues(alpha: 0.85) : AppColors.pageBg,
             borderRadius: BorderRadius.circular(6),
           ),
           child: Row(
@@ -896,6 +1130,127 @@ class _SyncListPageState extends State<SyncListPage>
   Widget _actionChip(String label, IconData icon, Color color, VoidCallback onTap) {
     return TabActionButton(label: label, icon: icon, color: color, onTap: onTap);
   }
+}
+
+// ============================================================================
+// 运行态环形进度
+// ============================================================================
+
+/// 同步运行态卡片的环形进度（60px）：
+/// - [value] 非空（0~1）：浅色轨道 + 渐变进度弧（变化 800ms 平滑过渡），
+///   轨道上另有一小段高光弧持续绕行，表示任务仍在进行；
+/// - [value] 为空：不确定态，两段对向圆弧匀速旋转。
+/// 圆心放 [child]（百分比或阶段图标）。
+class _SyncRing extends StatefulWidget {
+  const _SyncRing({required this.value, required this.colors, required this.child});
+
+  final double? value;
+  final List<Color> colors;
+  final Widget child;
+
+  @override
+  State<_SyncRing> createState() => _SyncRingState();
+}
+
+class _SyncRingState extends State<_SyncRing> with SingleTickerProviderStateMixin {
+  late final AnimationController _c =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 2000))..repeat();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final raw = widget.value;
+    final v = raw == null || raw.isNaN ? null : raw.clamp(0.0, 1.0).toDouble();
+    return SizedBox(
+      width: 60,
+      height: 60,
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(end: v ?? 0),
+        duration: const Duration(milliseconds: 800),
+        curve: Curves.easeOut,
+        builder: (_, animated, child) => AnimatedBuilder(
+          animation: _c,
+          builder: (_, __) => CustomPaint(
+            painter: _SyncRingPainter(
+              value: v == null ? null : animated,
+              spin: _c.value,
+              colors: widget.colors,
+            ),
+            child: child,
+          ),
+        ),
+        child: Center(child: widget.child),
+      ),
+    );
+  }
+}
+
+class _SyncRingPainter extends CustomPainter {
+  _SyncRingPainter({required this.value, required this.spin, required this.colors});
+
+  final double? value;
+  final double spin;
+  final List<Color> colors;
+
+  static const double _twoPi = 6.283185307179586;
+  static const double _stroke = 5;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final radius = (size.shortestSide - _stroke) / 2;
+    final rect = Rect.fromCircle(center: center, radius: radius);
+    final base = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = _stroke
+      ..strokeCap = StrokeCap.round;
+
+    // 白色盘面 + 浅色轨道
+    canvas.drawCircle(center, radius, Paint()..color = Colors.white.withValues(alpha: 0.7));
+    canvas.drawCircle(center, radius, base..color = colors.last.withValues(alpha: 0.14));
+
+    // 12 点方向起，顺时针
+    final start = -_twoPi / 4;
+    final spinAngle = start + spin * _twoPi;
+    final v = value;
+    if (v == null) {
+      // 不确定态：主弧 + 对侧次弧旋转
+      canvas.drawArc(rect, spinAngle, 1.9, false, base..color = colors.last);
+      canvas.drawArc(rect, spinAngle + _twoPi / 2, 1.0, false,
+          base..color = colors.last.withValues(alpha: 0.4));
+      return;
+    }
+    if (v > 0) {
+      final shader = SweepGradient(
+        startAngle: 0,
+        endAngle: _twoPi,
+        colors: [colors.first, colors.last],
+        transform: GradientRotation(start),
+      ).createShader(rect);
+      canvas.drawArc(
+        rect,
+        start,
+        _twoPi * v,
+        false,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = _stroke
+          ..strokeCap = StrokeCap.round
+          ..shader = shader,
+      );
+    }
+    // 绕行高光：一小段半透明弧沿轨道匀速转动
+    canvas.drawArc(rect, spinAngle, 0.5, false, base..color = colors.first.withValues(alpha: 0.55));
+  }
+
+  @override
+  bool shouldRepaint(covariant _SyncRingPainter old) =>
+      old.value != value || old.spin != spin || old.colors != colors;
 }
 
 // ============================================================================
