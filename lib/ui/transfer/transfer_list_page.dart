@@ -877,8 +877,9 @@ class _TransferListPageState extends State<TransferListPage>
 
   // ===================== 运行态任务卡 =====================
 
-  /// 运行态任务卡：与云存储首页「已用空间」概览卡同源的品牌渐变卡
-  /// （渐变 + 光斑 + 蓝色投影），在一列白卡中一眼可辨。
+  /// 运行态任务卡：浅色「晨雾」卡面 —— 极淡的蓝→青绿渐变底 + 两团柔光晕 +
+  /// 主色描边与蓝色投影，在一列白卡中一眼可辨；
+  /// 刻意不用云存储/我的页概览卡那套深色品牌渐变，文字保持深色墨字，阅读不受影响。
   /// 信息层级：呼吸信号点 + 状态 → 大号百分比 / 速度 / 剩余时间 →
   /// 流光进度条 → 源/目标路径 → 统计 → 操作。
   /// 仅改视觉：展示字段与按钮回调和白卡完全一致。
@@ -887,7 +888,6 @@ class _TransferListPageState extends State<TransferListPage>
     final expanded = task['expanded'] == true;
     final speed = _speedText(task['speed']).trim();
     final remaining = (task['timeRemaining'] ?? '').toString();
-    final white70 = Colors.white.withValues(alpha: 0.72);
 
     return Container(
       clipBehavior: Clip.antiAlias,
@@ -896,21 +896,23 @@ class _TransferListPageState extends State<TransferListPage>
         gradient: const LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: kTabBrandGradient,
+          colors: [Color(0xFFEAF0FF), Color(0xFFF5F8FF), Color(0xFFEAF8F6)],
+          stops: [0, 0.55, 1],
         ),
+        border: Border.all(color: AppColors.primary.withValues(alpha: 0.22), width: 1.2),
         boxShadow: [
           BoxShadow(
-            color: AppColors.primary.withValues(alpha: 0.28),
+            color: AppColors.primary.withValues(alpha: 0.16),
             blurRadius: 22,
-            offset: const Offset(0, 10),
+            offset: const Offset(0, 8),
           ),
         ],
       ),
       child: Stack(
         children: [
-          // 装饰光斑（与概览卡一致）
-          Positioned(right: -50, top: -62, child: _glow(170, 0.10)),
-          Positioned(left: -40, bottom: -90, child: _glow(160, 0.06)),
+          // 柔光晕：右上品牌蓝、左下青绿，边缘渐隐到透明
+          Positioned(right: -70, top: -90, child: _glow(240, const Color(0xFF6C96FF), 0.26)),
+          Positioned(left: -80, bottom: -110, child: _glow(230, const Color(0xFF4FD6C4), 0.20)),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
             child: Column(
@@ -924,18 +926,19 @@ class _TransferListPageState extends State<TransferListPage>
                         task['name']?.toString() ?? '传输任务',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
+                        style: const TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
-                          color: Colors.white.withValues(alpha: 0.92),
+                          color: kTabInk,
                         ),
                       ),
                     ),
                     const SizedBox(width: 8),
                     Container(
                       padding: const EdgeInsets.fromLTRB(7, 3, 9, 3),
+                      // 实心品牌色胶囊：卡面上唯一的深色块，作为定位锚点
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.18),
+                        gradient: const LinearGradient(colors: kTabBrandGradient),
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: Row(
@@ -963,11 +966,11 @@ class _TransferListPageState extends State<TransferListPage>
                   children: [
                     Text(
                       percent.toStringAsFixed(1),
-                      style: AppText.num(38, color: Colors.white, weight: FontWeight.w700, height: 1.0),
+                      style: AppText.num(38, color: kTabInk, weight: FontWeight.w700, height: 1.0),
                     ),
                     Padding(
                       padding: const EdgeInsets.only(left: 3, bottom: 4),
-                      child: Text('%', style: AppText.num(16, color: white70)),
+                      child: Text('%', style: AppText.num(16, color: AppColors.primary)),
                     ),
                     const Spacer(),
                     Column(
@@ -978,16 +981,16 @@ class _TransferListPageState extends State<TransferListPage>
                           Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(Icons.bolt_rounded, size: 15, color: AppColors.lime),
+                              const Icon(Icons.bolt_rounded, size: 15, color: AppColors.primary),
                               const SizedBox(width: 1),
-                              Text(speed, style: AppText.num(16, color: Colors.white)),
+                              Text(speed, style: AppText.num(16, color: AppColors.primary)),
                             ],
                           ),
                         if (remaining.isNotEmpty)
                           Padding(
                             padding: const EdgeInsets.only(top: 1, bottom: 3),
                             child: Text('剩余 $remaining',
-                                style: TextStyle(fontSize: 11, color: white70)),
+                                style: const TextStyle(fontSize: 11, color: AppColors.textSub)),
                           ),
                       ],
                     ),
@@ -997,7 +1000,7 @@ class _TransferListPageState extends State<TransferListPage>
                 _ShimmerProgressBar(value: percent / 100),
                 const SizedBox(height: 12),
                 // 源/目标路径
-                _buildPathRow(task, true, onBrand: true),
+                _buildPathRow(task, true, onTint: true),
                 const SizedBox(height: 10),
                 // 运行中统计（对齐 Web）：已传文件/总文件 · 已传大小/总大小；
                 // 扫描完成且存在跳过文件时右侧追加橙色「跳过」徽标
@@ -1009,7 +1012,7 @@ class _TransferListPageState extends State<TransferListPage>
                         ' · ${task['streamSize'] ?? '0 B'}/${task['totalSize'] ?? '0 B'}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11.5, color: white70),
+                        style: const TextStyle(fontSize: 11.5, color: AppColors.textSub),
                       ),
                     ),
                     if (task['overCount'] == true && _num(task['skipFiles']).toInt() > 0) ...[
@@ -1036,13 +1039,13 @@ class _TransferListPageState extends State<TransferListPage>
                                 style: const TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w500,
-                                  color: Colors.white,
+                                  color: AppColors.primary,
                                 ),
                               ),
                               Icon(
                                 expanded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
                                 size: 14,
-                                color: Colors.white,
+                                color: AppColors.primary,
                               ),
                             ],
                           ),
@@ -1079,13 +1082,18 @@ class _TransferListPageState extends State<TransferListPage>
     );
   }
 
-  static Widget _glow(double size, double alpha) {
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: Colors.white.withValues(alpha: alpha),
+  /// 柔光晕：中心 [alpha] 浓度的 [color]，向边缘径向渐隐
+  static Widget _glow(double size, Color color, double alpha) {
+    return IgnorePointer(
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: RadialGradient(
+            colors: [color.withValues(alpha: alpha), color.withValues(alpha: 0)],
+          ),
+        ),
       ),
     );
   }
@@ -1244,8 +1252,8 @@ class _TransferListPageState extends State<TransferListPage>
   /// 源/目标路径行：源靠左、目标靠右、流动箭头居中悬浮，
   /// 两侧内容短时空间均分（spaceBetween），长时 Flexible 均匀压缩
   ///
-  /// [onBrand]：位于品牌渐变卡上（运行态），改用半透明白胶囊 + 白字 + 白色流动箭头
-  Widget _buildPathRow(Map<String, dynamic> task, bool isRunning, {bool onBrand = false}) {
+  /// [onTint]：位于运行态浅色卡面上，胶囊改用白底（灰底在有色卡面上会发脏）
+  Widget _buildPathRow(Map<String, dynamic> task, bool isRunning, {bool onTint = false}) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => _showFullPathSheet(task),
@@ -1254,16 +1262,16 @@ class _TransferListPageState extends State<TransferListPage>
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Flexible(
-            child: _buildPathSide(task['sourceDriveType'], task['sourcePath'], onBrand: onBrand),
+            child: _buildPathSide(task['sourceDriveType'], task['sourcePath'], onTint: onTint),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10),
             child: isRunning
-                ? FlowArrow(size: 26, color: onBrand ? Colors.white : AppColors.primary)
+                ? const FlowArrow(size: 26)
                 : const Icon(Icons.arrow_forward, size: 16, color: AppColors.border),
           ),
           Flexible(
-            child: _buildPathSide(task['destDriveType'], task['destPath'], onBrand: onBrand),
+            child: _buildPathSide(task['destDriveType'], task['destPath'], onTint: onTint),
           ),
         ],
       ),
@@ -1273,28 +1281,18 @@ class _TransferListPageState extends State<TransferListPage>
   /// 单侧路径摘要：logo + 固定宽度灰底胶囊，源/目标等宽对称；
   /// 路径过长时直接截断（无省略号，如 百度网盘/Test），
   /// 尾部展开角标提示可点击查看完整路径
-  Widget _buildPathSide(String? driveType, String? path, {bool onBrand = false}) {
+  Widget _buildPathSide(String? driveType, String? path, {bool onTint = false}) {
     final p = (path ?? '').isEmpty ? '/' : path!;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // 渐变底上给 logo 垫白色圆底，保证各家云盘图标都清晰
-        if (onBrand)
-          Container(
-            width: 22,
-            height: 22,
-            alignment: Alignment.center,
-            decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-            child: DriveIcon(driveType: driveType ?? '', size: 14),
-          )
-        else
-          DriveIcon(driveType: driveType ?? '', size: 15),
-        SizedBox(width: onBrand ? 5 : 4),
+        DriveIcon(driveType: driveType ?? '', size: 15),
+        const SizedBox(width: 4),
         Container(
-          width: onBrand ? 90 : 96,
-          padding: EdgeInsets.symmetric(horizontal: 6, vertical: onBrand ? 3 : 2),
+          width: 96,
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           decoration: BoxDecoration(
-            color: onBrand ? Colors.white.withValues(alpha: 0.16) : AppColors.pageBg,
+            color: onTint ? Colors.white.withValues(alpha: 0.85) : AppColors.pageBg,
             borderRadius: BorderRadius.circular(6),
           ),
           child: Row(
@@ -1304,18 +1302,11 @@ class _TransferListPageState extends State<TransferListPage>
                   p,
                   maxLines: 1,
                   overflow: TextOverflow.clip,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: onBrand ? Colors.white : AppColors.textSub,
-                  ),
+                  style: const TextStyle(fontSize: 11.5, color: AppColors.textSub),
                 ),
               ),
               const SizedBox(width: 2),
-              Icon(
-                Icons.unfold_more,
-                size: 10,
-                color: onBrand ? Colors.white.withValues(alpha: 0.7) : AppColors.textWeak,
-              ),
+              const Icon(Icons.unfold_more, size: 10, color: AppColors.textWeak),
             ],
           ),
         ),
@@ -1482,8 +1473,8 @@ class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixi
   }
 }
 
-/// 运行态进度条（用于品牌渐变卡）：半透明白轨 + 白色填充，
-/// 填充段上有一道浅蓝流光自左向右扫过（1.8s 循环），进度变化 800ms 平滑过渡
+/// 运行态进度条：浅蓝轨 + 品牌渐变填充，
+/// 填充段上有一道白色流光自左向右扫过（1.8s 循环），进度变化 800ms 平滑过渡
 class _ShimmerProgressBar extends StatefulWidget {
   const _ShimmerProgressBar({required this.value});
 
@@ -1516,7 +1507,7 @@ class _ShimmerProgressBarState extends State<_ShimmerProgressBar>
         child: Stack(
           children: [
             Positioned.fill(
-              child: ColoredBox(color: Colors.white.withValues(alpha: 0.24)),
+              child: ColoredBox(color: AppColors.primary.withValues(alpha: 0.13)),
             ),
             TweenAnimationBuilder<double>(
               tween: Tween(end: v),
@@ -1533,7 +1524,11 @@ class _ShimmerProgressBarState extends State<_ShimmerProgressBar>
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    const ColoredBox(color: Colors.white),
+                    const DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(colors: kTabBrandGradient),
+                      ),
+                    ),
                     AnimatedBuilder(
                       animation: _c,
                       builder: (_, child) => Align(
@@ -1548,9 +1543,9 @@ class _ShimmerProgressBarState extends State<_ShimmerProgressBar>
                           decoration: BoxDecoration(
                             gradient: LinearGradient(
                               colors: [
-                                kTabBrandGradient[0].withValues(alpha: 0),
-                                kTabBrandGradient[0].withValues(alpha: 0.55),
-                                kTabBrandGradient[0].withValues(alpha: 0),
+                                Colors.white.withValues(alpha: 0),
+                                Colors.white.withValues(alpha: 0.6),
+                                Colors.white.withValues(alpha: 0),
                               ],
                             ),
                           ),
