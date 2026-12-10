@@ -701,34 +701,72 @@ class _TransferListPageState extends State<TransferListPage>
   }
 
   Widget _buildTaskCard(Map<String, dynamic> task) {
-    final isRunning = task['isRunning'] == true;
     final percent = _num(task['percent']);
-    final statusColor = Color(task['statusColor'] is int ? task['statusColor'] : 0xFFCCCCCC);
 
-    // 运行态走专属的品牌渐变卡（见 _buildRunningCard），其余状态保持白卡
-    if (isRunning) return _buildRunningCard(task, percent);
+    // 运行态走专属的品牌渐变卡（见 _buildRunningCard），其余状态走静止态白卡
+    if (task['isRunning'] == true) return _buildRunningCard(task, percent);
+    return _buildIdleCard(task);
+  }
+
+  // ===================== 静止态任务卡（等待 / 暂停 / 已结束） =====================
+
+  /// 静止态白卡，三段式（与同步页静止态卡同一套语言）：
+  /// 状态图标底座 + 任务名 + 结果摘要副行 + 状态胶囊 → 源/目标路径 →
+  /// 结束时间（靠左）+ 操作（靠右）。
+  /// 等待中在路径下方多一条细的循环进度条；没有任何操作与时间时不渲染底部行。
+  /// 仅改视觉：按钮回调与出现条件和原白卡完全一致。
+  Widget _buildIdleCard(Map<String, dynamic> task) {
+    final status = task['status']?.toString();
+    final statusColor = Color(task['statusColor'] is int ? task['statusColor'] : 0xFFCCCCCC);
+    final isDone = task['isDone'] == true;
+    final isPause = task['isPause'] == true;
+    final isWaiting = task['isWaiting'] == true;
+    final endText = isDone ? _endTimeText(task) : '';
+    final summary = _buildIdleSummary(task, status);
 
     return TabCard(
-      // 仅 done_ 开头的结束任务可查看详情；运行/等待/暂停点卡片不进详情
-      onTap: task['isDone'] == true ? () => _goDetail(task) : null,
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+      // 仅 done_ 开头的结束任务可查看详情；等待/暂停点卡片不进详情
+      onTap: isDone ? () => _goDetail(task) : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 标题行 + 状态
           Row(
             children: [
+              // 状态图标底座：颜色跟随状态
+              Container(
+                width: 40,
+                height: 40,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Icon(_statusIcon(status), size: 21, color: statusColor),
+              ),
+              const SizedBox(width: 12),
               Expanded(
-                child: Text(
-                  task['name']?.toString() ?? '传输任务',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: AppColors.textSub),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      task['name']?.toString() ?? '传输任务',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: kTabInk),
+                    ),
+                    if (summary != null) ...[
+                      const SizedBox(height: 3),
+                      summary,
+                    ],
+                  ],
                 ),
               ),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 decoration: BoxDecoration(
-                  color: statusColor.withValues(alpha:0.12),
+                  color: statusColor.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(
@@ -739,141 +777,115 @@ class _TransferListPageState extends State<TransferListPage>
             ],
           ),
           const SizedBox(height: 12),
-          // 源/目标路径
-          _buildPathRow(task, isRunning),
-          const SizedBox(height: 12),
-          // 进度区（running/waiting）
-          if (isRunning || task['isWaiting'] == true) ...[
-            // 运行中：确定进度条；等待中：不确定（循环）进度条
-            if (isRunning)
-              TabProgressBar(value: percent / 100)
-            else
-              ClipRRect(
-                borderRadius: BorderRadius.circular(6),
-                child: const SizedBox(
-                  height: 6,
-                  child: LinearProgressIndicator(
-                    value: null,
-                    minHeight: 6,
-                    backgroundColor: AppColors.primaryLight,
-                    valueColor: AlwaysStoppedAnimation(AppColors.primary),
-                  ),
-                ),
+          // 源/目标路径（点击查看完整路径）
+          _buildPathRow(task, false),
+          // 等待中：细的不确定（循环）进度条
+          if (isWaiting) ...[
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: const LinearProgressIndicator(
+                value: null,
+                minHeight: 4,
+                backgroundColor: AppColors.primaryLight,
+                valueColor: AlwaysStoppedAnimation(AppColors.primary),
               ),
-            const SizedBox(height: 8),
+            ),
+          ],
+          // 操作行：pause=恢复；
+          // done=结束时间（靠左）+ 续传（断点续传）/再次执行（全量重扫）+ 更多（详情/删除）
+          if (isPause || isDone) ...[
+            const SizedBox(height: 10),
             Row(
               children: [
                 Expanded(
                   child: Text(
-                    isRunning
-                        ? '${percent.toStringAsFixed(2)}%${_speedText(task['speed'])}'
-                        : '排队等待中...',
-                    style: const TextStyle(fontSize: 12, color: AppColors.primary),
-                  ),
-                ),
-                if (isRunning && (task['timeRemaining'] ?? '').toString().isNotEmpty)
-                  Text(
-                    '剩余 ${task['timeRemaining']}',
+                    endText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 11, color: AppColors.textWeak),
                   ),
+                ),
+                if (isPause)
+                  _actionChip('恢复', Icons.play_arrow, AppColors.success, () => _resumeTask(task))
+                else ...[
+                  if (_canContinue(task))
+                    _actionChip('续传', Icons.restart_alt, AppColors.primary, () => _continueTask(task))
+                  else
+                    _actionChip('再次执行', Icons.restart_alt, AppColors.primary, () => _restartTask(task)),
+                  const SizedBox(width: 8),
+                  _actionChip('', Icons.more_horiz, AppColors.textSub, () => _moreActions(task)),
+                ],
               ],
             ),
-            // 运行中统计（对齐 Web）：已传文件/总文件 · 已传大小/总大小；
-            // 扫描完成且存在跳过文件时右侧追加橙色「跳过」徽标
-            if (isRunning) ...[
-              const SizedBox(height: 3),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '文件 ${_num(task['successCount']).toInt()}/${_num(task['totalAll']).toInt()}'
-                      ' · ${task['streamSize'] ?? '0 B'}/${task['totalSize'] ?? '0 B'}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 11, color: AppColors.textWeak),
-                    ),
-                  ),
-                  if (task['overCount'] == true && _num(task['skipFiles']).toInt() > 0) ...[
-                    const SizedBox(width: 6),
-                    _skipBadge(task),
-                  ],
-                ],
-              ),
-            ],
           ],
-          // done 计数已合并到底部操作行左侧（见下）
-          // 运行中文件明细（展开后展示；入口在底部操作行，与暂停/停止同行）
-          if (isRunning && task['expanded'] == true && (task['streamItems'] as List).isNotEmpty)
-            ..._buildStreamItems(task['streamItems'] as List),
-          const SizedBox(height: 10),
-          // 操作按钮行
-          // running=暂停+停止；pause=恢复；
-          // done=计数（共/失败，靠左）+续传（断点续传）/再次执行（全量重扫）+ 更多（详情/删除）
-          Row(
-            children: [
-              if (task['isDone'] == true)
-                Expanded(
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text('共 ${_num(task['totalAll']).toInt()} 项',
-                          style: const TextStyle(fontSize: 12, color: AppColors.textWeak)),
-                      if (_num(task['failedCount']) > 0) ...[
-                        const SizedBox(width: 12),
-                        const Icon(Icons.error_outline, size: 14, color: AppColors.danger),
-                        const SizedBox(width: 2),
-                        Text('失败 ${_num(task['failedCount']).toInt()}',
-                            style: const TextStyle(fontSize: 12, color: AppColors.danger)),
-                      ],
-                    ],
-                  ),
-                ),
-              if (isRunning) ...[
-                // 展开明细靠左（有明细时），暂停/停止靠右同行
-                if ((task['streamItems'] as List).isNotEmpty)
-                  Expanded(
-                    child: GestureDetector(
-                      onTap: () => _toggleExpand(task),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            task['expanded'] == true ? '收起明细' : '展开明细',
-                            style: const TextStyle(fontSize: 12, color: AppColors.primary),
-                          ),
-                          Icon(
-                            task['expanded'] == true ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
-                            size: 14,
-                            color: AppColors.primary,
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                else
-                  const Spacer(),
-                // 暂停仅在扫描完成后显示（对齐 Web：running && overCount）；
-                // 停止对任何 running 任务可用
-                if (task['overCount'] == true) ...[
-                  _actionChip('暂停', Icons.pause, AppColors.warning, () => _pauseTask(task)),
-                  const SizedBox(width: 8),
-                ],
-                _actionChip('停止', Icons.stop, AppColors.danger, () => _stopTask(task)),
-              ] else if (task['isPause'] == true) ...[
-                _actionChip('恢复', Icons.play_arrow, AppColors.success, () => _resumeTask(task)),
-              ] else if (task['isDone'] == true) ...[
-                if (_canContinue(task))
-                  _actionChip('续传', Icons.restart_alt, AppColors.primary, () => _continueTask(task))
-                else
-                  _actionChip('再次执行', Icons.restart_alt, AppColors.primary, () => _restartTask(task)),
-                const SizedBox(width: 8),
-                _actionChip('', Icons.more_horiz, AppColors.textSub, () => _moreActions(task)),
-              ],
-            ],
-          ),
         ],
       ),
     );
+  }
+
+  /// 静止态卡片的状态图标
+  static IconData _statusIcon(String? status) {
+    if (TaskUtils.isWaiting(status)) return Icons.hourglass_top_rounded;
+    if (TaskUtils.isPause(status)) return Icons.pause_rounded;
+    if (TaskUtils.isSuccess(status)) return Icons.check_rounded;
+    if (TaskUtils.isFail(status)) return Icons.close_rounded;
+    if (TaskUtils.isLessSuccess(status) || TaskUtils.isMostSuccess(status)) {
+      return Icons.rule_rounded;
+    }
+    if (TaskUtils.isCanceled(status)) return Icons.block_rounded;
+    if (TaskUtils.isOverLimit(status)) return Icons.warning_amber_rounded;
+    return Icons.swap_horiz_rounded;
+  }
+
+  /// 静止态卡片副行：
+  /// - 等待 / 暂停：一句状态说明；
+  /// - 已结束：计数摘要「共 N 项 · 成功 a · 失败 m」（全部成功时省略成功数，
+  ///   失败数标红）；计数尚未拉到（或为 0）时回落为一句结果说明。
+  Widget? _buildIdleSummary(Map<String, dynamic> task, String? status) {
+    const style = TextStyle(fontSize: 12, color: AppColors.textWeak);
+    Widget line(String text) =>
+        Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
+
+    if (TaskUtils.isWaiting(status)) return line('排队等待中，轮到后自动开始');
+    if (TaskUtils.isPause(status)) return line('已暂停，恢复后继续传输');
+    if (!TaskUtils.isDone(status)) return null;
+
+    final total = _num(task['totalAll']).toInt();
+    final success = _num(task['successCount']).toInt();
+    final failed = _num(task['failedCount']).toInt();
+    if (total <= 0) {
+      if (TaskUtils.isSuccess(status)) return line('全部传输完成');
+      if (TaskUtils.isFail(status)) return line('传输失败');
+      if (TaskUtils.isCanceled(status)) return line('任务已取消');
+      if (TaskUtils.isOverLimit(status)) return line('文件数超出上限');
+      return line('传输已结束');
+    }
+    return Text.rich(
+      TextSpan(
+        text: '共 $total 项',
+        children: [
+          if (success < total) TextSpan(text: ' · 成功 $success'),
+          if (failed > 0)
+            TextSpan(
+              text: ' · 失败 $failed',
+              style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w500),
+            ),
+        ],
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
+  }
+
+  /// 已结束任务的结束时间（取 session.endTime；数值按毫秒时间戳格式化），无则为空
+  static String _endTimeText(Map<String, dynamic> task) {
+    final session = task['session'];
+    final raw = session is Map ? session['endTime'] : null;
+    if (raw == null) return '';
+    final text = raw is num ? Formatters.formatDateTime(raw) : raw.toString().trim();
+    return text.isEmpty ? '' : '结束于 $text';
   }
 
   // ===================== 运行态任务卡 =====================
