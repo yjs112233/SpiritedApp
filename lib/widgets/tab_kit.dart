@@ -306,6 +306,7 @@ class TabActionButton extends StatelessWidget {
     required this.icon,
     required this.color,
     required this.onTap,
+    this.background,
   });
 
   final String label;
@@ -313,11 +314,14 @@ class TabActionButton extends StatelessWidget {
   final Color color;
   final VoidCallback onTap;
 
+  /// 底色，默认取 [color] 的 10% 浅底；放在深色/渐变卡面上时可传白色
+  final Color? background;
+
   @override
   Widget build(BuildContext context) {
     final radius = BorderRadius.circular(12);
     return Material(
-      color: color.withValues(alpha: 0.10),
+      color: background ?? color.withValues(alpha: 0.10),
       borderRadius: radius,
       clipBehavior: Clip.antiAlias,
       child: InkWell(
