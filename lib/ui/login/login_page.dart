@@ -1,7 +1,7 @@
 /// 登录页 v4（2026-12-10 视觉重做，登录逻辑未变）
 ///
-/// 布局：整页淡蓝氛围渐变 + 顶部居中柔光；品牌区居中对称（光环 logo → QianClouds 大字标
-/// → 两侧细线 slogan → 三枚功能胶囊），表单为白色大圆角悬浮卡片沉底。
+/// 布局：整页淡蓝氛围渐变 + 顶部居中柔光；品牌区居中对称（毛玻璃 logo 底座 → QianClouds 大字标
+/// → 两侧细线 slogan），表单为白色大圆角悬浮卡片沉底。
 /// 卡内顺序：模式标题/说明 → 输入框 → 协议 → 主按钮 → 其他登录方式（胶囊入口）。
 /// 输入框为浅灰填充无描边（聚焦主色描边），「获取验证码」内嵌在验证码输入框尾部。
 /// 小屏/键盘弹起时品牌区 FittedBox 等比缩小、整页可滚动，不溢出不遮挡。
@@ -13,6 +13,8 @@
 ///   表单内嵌「点击完成安全验证」触发块
 /// - 微信登录留桩（需微信开放平台 AppID + fluwx，待用户提供资质后接入）
 library;
+
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -871,20 +873,11 @@ class LoginBackdrop {
     );
   }
 
-  /// 品牌区：居中对称 —— 光环 logo → QianClouds 大字标 → 两侧细线 slogan → 功能胶囊。
-  /// [compact]（矮屏/注册页长表单）时缩小光环并隐藏功能胶囊；空间不足时再等比缩小防重叠。
+  /// 品牌区：居中对称 —— 毛玻璃 logo 底座 → QianClouds 大字标 → 两侧细线 slogan。
+  /// [compact]（矮屏/注册页长表单）时缩小 logo；空间不足时再等比缩小防重叠。
   static Widget buildBrandZone({bool compact = false}) {
-    final halo = compact ? 112.0 : 156.0;
-    final tile = compact ? 68.0 : 84.0;
-
-    Widget ring(double size, double alpha) => Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: Colors.white.withValues(alpha: alpha),
-          ),
-        );
+    final tile = compact ? 84.0 : 112.0;
+    final radius = tile * 0.3;
 
     Widget hairline(bool leftSide) => Container(
           width: 26,
@@ -898,31 +891,6 @@ class LoginBackdrop {
           ),
         );
 
-    Widget chip(IconData icon, String text) => Container(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.72),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: Colors.white),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 14, color: AppColors.primary),
-              const SizedBox(width: 5),
-              Text(
-                text,
-                style: const TextStyle(
-                  fontSize: 12,
-                  height: 1.2,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textSub,
-                ),
-              ),
-            ],
-          ),
-        );
-
     return Align(
       alignment: const Alignment(0, -0.1),
       child: FittedBox(
@@ -932,32 +900,48 @@ class LoginBackdrop {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // logo：两层半透明光环 + 白色圆角底座
-              Stack(
-                alignment: Alignment.center,
-                children: [
-                  ring(halo, 0.38),
-                  ring(halo * 0.76, 0.62),
-                  Container(
-                    width: tile,
-                    height: tile,
-                    padding: EdgeInsets.all(tile * 0.15),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(tile * 0.32),
-                      boxShadow: [
-                        BoxShadow(
-                          color: _gradStart.withValues(alpha: 0.20),
-                          blurRadius: 24,
-                          offset: const Offset(0, 10),
-                        ),
-                      ],
+              // logo：单层毛玻璃圆角底座（半透明白 + 高光描边 + 背景模糊），透出背后的氛围渐变
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(radius),
+                  boxShadow: [
+                    BoxShadow(
+                      color: _gradStart.withValues(alpha: 0.10),
+                      blurRadius: 32,
+                      spreadRadius: -6,
+                      offset: const Offset(0, 14),
                     ),
-                    child: Image.asset('assets/images/logo0.png', fit: BoxFit.contain),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(radius),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                    child: Container(
+                      width: tile,
+                      height: tile,
+                      padding: EdgeInsets.all(tile * 0.17),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(radius),
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            Colors.white.withValues(alpha: 0.62),
+                            Colors.white.withValues(alpha: 0.22),
+                          ],
+                        ),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.85),
+                          width: 1.2,
+                        ),
+                      ),
+                      child: Image.asset('assets/images/logo0.png', fit: BoxFit.contain),
+                    ),
                   ),
-                ],
+                ),
               ),
-              SizedBox(height: compact ? 8 : 12),
+              SizedBox(height: compact ? 14 : 20),
               // 字标：Qian 墨色 + Clouds 品牌蓝（数字/拉丁专用字体）
               Text.rich(
                 TextSpan(
@@ -993,19 +977,6 @@ class LoginBackdrop {
                   hairline(false),
                 ],
               ),
-              if (!compact) ...[
-                const SizedBox(height: 18),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    chip(Icons.cloud_queue_rounded, '多云管理'),
-                    const SizedBox(width: 8),
-                    chip(Icons.swap_horiz_rounded, '网盘互传'),
-                    const SizedBox(width: 8),
-                    chip(Icons.sync_rounded, '定时同步'),
-                  ],
-                ),
-              ],
             ],
           ),
         ),
