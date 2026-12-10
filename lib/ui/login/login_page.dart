@@ -4,7 +4,7 @@
 /// → slogan），表单为白色大圆角悬浮卡片沉底。
 /// 卡内顺序：模式标题/说明 → 输入框 → 协议 → 主按钮 → 其他登录方式（胶囊入口）。
 /// 输入框为浅灰填充无描边（聚焦主色描边），「获取验证码」内嵌在验证码输入框尾部。
-/// 小屏/键盘弹起时品牌区 FittedBox 等比缩小、整页可滚动，不溢出不遮挡。
+/// 空间不足时品牌区 FittedBox 先等比缩小（常规屏不出现滚动），仍放不下（如键盘弹起）才整页可滚动。
 ///
 /// - 默认手机号验证码登录（新号自动创建账户），底部「其他登录方式」切换 密码/微信
 /// - 人机验证为 AJ-Captcha 点选文字：点「获取验证码」弹底部「安全验证」面板，
@@ -871,54 +871,58 @@ class LoginBackdrop {
     );
   }
 
-  /// 品牌区：居中对称 —— 无底座悬浮 logo → QianClouds 大字标 → slogan。
+  /// 品牌区：居中对称 —— 无底座悬浮 logo → QianClouds 字标 → slogan。
   /// [compact]（矮屏/注册页长表单）时缩小 logo 与字标；空间不足时再等比缩小防重叠。
   static Widget buildBrandZone({bool compact = false}) {
-    final logoWidth = compact ? 104.0 : 136.0;
-
-    return Align(
-      alignment: const Alignment(0, -0.1),
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(24, 4, 24, compact ? 18 : 26),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // logo：透明底原图直接悬浮在氛围渐变上，无底座无装饰
-              Image.asset(
-                'assets/images/logo0.png',
-                width: logoWidth,
-                fit: BoxFit.contain,
-              ),
-              SizedBox(height: compact ? 10 : 14),
-              // 字标：Qian 墨色 + Clouds 品牌蓝（数字/拉丁专用字体）
-              Text.rich(
-                TextSpan(
-                  text: 'Qian',
-                  children: const [
-                    TextSpan(text: 'Clouds', style: TextStyle(color: AppColors.primary)),
-                  ],
-                  style: AppText.num(
-                    compact ? 34 : 40,
-                    color: _titleInk,
-                    weight: FontWeight.w700,
-                    height: 1.15,
-                    letterSpacing: 0.5,
+    // maxHeight 仅用于压低「固有高度」：外层 IntrinsicHeight 量到的品牌区最小高度不再是
+    // 内容自然高度，页面内容略超一屏时由 FittedBox 等比缩小品牌区，而不是整页出现滚动。
+    // 实际布局时 Expanded 给的紧约束优先，品牌区仍会撑满剩余空间。
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxHeight: 96),
+      child: Align(
+        alignment: const Alignment(0, -0.1),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(24, 4, 24, compact ? 12 : 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // logo：透明底原图直接悬浮在氛围渐变上，无底座无装饰
+                Image.asset(
+                  'assets/images/logo0.png',
+                  width: compact ? 84 : 104,
+                  fit: BoxFit.contain,
+                ),
+                SizedBox(height: compact ? 8 : 10),
+                // 字标：Qian 墨色 + Clouds 品牌蓝（数字/拉丁专用字体）
+                Text.rich(
+                  TextSpan(
+                    text: 'Qian',
+                    children: const [
+                      TextSpan(text: 'Clouds', style: TextStyle(color: AppColors.primary)),
+                    ],
+                    style: AppText.num(
+                      compact ? 28 : 32,
+                      color: _titleInk,
+                      weight: FontWeight.w700,
+                      height: 1.15,
+                      letterSpacing: 0.5,
+                    ),
                   ),
                 ),
-              ),
-              SizedBox(height: compact ? 8 : 10),
-              Text(
-                '让多云数据更安全、更自由',
-                style: TextStyle(
-                  fontSize: compact ? 13.5 : 14.5,
-                  height: 1.3,
-                  color: AppColors.textSub,
-                  letterSpacing: 2,
+                SizedBox(height: compact ? 6 : 8),
+                Text(
+                  '让多云数据更安全、更自由',
+                  style: TextStyle(
+                    fontSize: compact ? 13 : 13.5,
+                    height: 1.3,
+                    color: AppColors.textSub,
+                    letterSpacing: 1.5,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
