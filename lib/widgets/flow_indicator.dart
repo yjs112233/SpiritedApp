@@ -27,9 +27,18 @@ class FlowArrow extends StatefulWidget {
 
 class _FlowArrowState extends State<FlowArrow>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _controller =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 1200))
-        ..repeat();
+  // 注意：不能写成 late final 字段初始化 —— 那样首次 build 才创建，
+  // 元素若在 build 前被移除（如热重载重组树），dispose 访问会抛
+  // LateInitializationError；initState 挂载即执行，dispose 恒安全
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+        vsync: this, duration: const Duration(milliseconds: 1200))
+      ..repeat();
+  }
 
   @override
   void dispose() {
@@ -97,9 +106,16 @@ class SyncLoop extends StatefulWidget {
 
 class _SyncLoopState extends State<SyncLoop>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _controller =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 1600))
-        ..repeat();
+  // 同 _FlowArrowState：控制器在 initState 创建，保证 dispose 恒安全
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+        vsync: this, duration: const Duration(milliseconds: 1600))
+      ..repeat();
+  }
 
   @override
   void dispose() {
@@ -194,8 +210,16 @@ class PulseDot extends StatefulWidget {
 }
 
 class _PulseDotState extends State<PulseDot> with SingleTickerProviderStateMixin {
-  late final AnimationController _c =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 1600))..repeat();
+  // 同 _FlowArrowState：控制器在 initState 创建，保证 dispose 恒安全
+  late final AnimationController _c;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = AnimationController(
+        vsync: this, duration: const Duration(milliseconds: 1600))
+      ..repeat();
+  }
 
   @override
   void dispose() {

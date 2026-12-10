@@ -1153,8 +1153,17 @@ class _SyncRing extends StatefulWidget {
 }
 
 class _SyncRingState extends State<_SyncRing> with SingleTickerProviderStateMixin {
-  late final AnimationController _c =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 2000))..repeat();
+  // 控制器在 initState 创建（勿用 late final 字段初始化：元素在首次
+  // build 前被移除时 dispose 会抛 LateInitializationError）
+  late final AnimationController _c;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = AnimationController(
+        vsync: this, duration: const Duration(milliseconds: 2000))
+      ..repeat();
+  }
 
   @override
   void dispose() {
