@@ -2,7 +2,8 @@
 ///
 /// 布局：整页淡蓝氛围渐变 + 顶部居中柔光；品牌区居中对称（无底座悬浮 logo → QianClouds 大字标
 /// → slogan），表单为白色大圆角悬浮卡片沉底。
-/// 品牌区背景为扁平几何插画：logo 两侧散落文件夹、文档（带已同步角标）、图片、云朵，见 [_BrandScene]。
+/// 品牌区背景为淡化的扁平几何插画：logo 两侧散落文件夹、文档（带已同步角标）、图片、云朵，
+/// 其间点缀阿里云盘 / 115 / 百度网盘 / 123 云盘的盘标（低透明度，若隐若现），见 [_BrandScene]。
 /// 卡内顺序：模式标题/说明 → 输入框 → 协议 → 主按钮 → 其他登录方式（胶囊入口）。
 /// 输入框为浅灰填充无描边（聚焦主色描边），「获取验证码」内嵌在验证码输入框尾部。
 /// 空间不足时品牌区 FittedBox 先等比缩小（常规屏不出现滚动），仍放不下（如键盘弹起）才整页可滚动。
@@ -28,6 +29,7 @@ import '../../core/http_client.dart';
 import '../../core/store.dart';
 import '../../theme.dart';
 import '../../widgets/click_captcha_sheet.dart';
+import '../../widgets/common.dart';
 import '../shell.dart';
 
 enum _LoginMode { sms, password }
@@ -986,8 +988,12 @@ class LoginBackdrop {
 /// 构成（logo 左右各一组，大小错落）：
 /// - 左：文件夹（双层蓝色块）+ 左上一张图片卡（白底，山形与一颗柠绿色太阳）
 /// - 右：文档（白底折角 + 三行文字条），右下角挂「已同步」对勾角标；右上一朵白色小云
-/// - 三处小点缀：柠绿圆点、浅蓝加号、蓝色小圆环
+/// - 四枚盘标：阿里云盘（左）、115（上）、百度网盘（右上）、123 云盘（右下），
+///   原色小图标压到 [_logoOpacity] 透明度，只作「支持哪些网盘」的暗示
+/// - 一颗柠绿圆点提亮
 ///
+/// 整层是 logo 的陪衬：插画色块整体降到 [_artOpacity] 透明度、尺寸收到 [_artScale]，
+/// 保证任何元素的面积与浓度都明显低于主体 logo。
 /// 各元素以不同相位缓慢上下浮动（±2.5px，7 秒一周期）；系统开启「减弱动态效果」时静止。
 /// 所有元素都落在 logo 中心上方 100px 以内、左右 160px 以内，不会进入状态栏，
 /// 也避开了左上角返回按钮。
@@ -997,6 +1003,28 @@ class _BrandScene extends StatefulWidget {
   /// 画布尺寸与 logo 中心在画布内的位置
   static const Size canvas = Size(340, 220);
   static const Offset origin = Offset(170, 112);
+
+  /// 插画色块：整体透明度与单件缩放
+  static const double _artOpacity = 0.58;
+  static const double _artScale = 0.8;
+
+  /// 盘标透明度
+  static const double _logoOpacity = 0.36;
+
+  /// 浮动幅度（px）
+  static const double _floatAmp = 2.5;
+
+  /// 盘标：(素材名, 相对 logo 中心的位置, 边长, 浮动相位)
+  static const List<(String, Offset, double, double)> _logos = [
+    ('alicloud', Offset(-146, -46), 18, 0.15),
+    ('drive115', Offset(-14, -92), 17, 0.45),
+    ('baidu', Offset(150, -70), 19, 0.70),
+    ('drive123', Offset(146, 28), 18, 0.90),
+  ];
+
+  /// 元素在动画进度 [t]、相位 [phase] 下的纵向浮动偏移
+  static double floatDy(double t, double phase) =>
+      _floatAmp * math.sin((t + phase) * 2 * math.pi);
 
   @override
   State<_BrandScene> createState() => _BrandSceneState();
@@ -1034,9 +1062,36 @@ class _BrandSceneState extends State<_BrandScene>
   Widget build(BuildContext context) {
     return IgnorePointer(
       child: RepaintBoundary(
-        child: CustomPaint(
+        child: SizedBox.fromSize(
           size: _BrandScene.canvas,
-          painter: _BrandScenePainter(_controller),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Positioned.fill(
+                child: Opacity(
+                  opacity: _BrandScene._artOpacity,
+                  child: CustomPaint(painter: _BrandScenePainter(_controller)),
+                ),
+              ),
+              for (final (type, at, size, phase) in _BrandScene._logos)
+                Positioned(
+                  left: _BrandScene.origin.dx + at.dx - size / 2,
+                  top: _BrandScene.origin.dy + at.dy - size / 2,
+                  child: AnimatedBuilder(
+                    animation: _controller,
+                    builder: (_, child) => Transform.translate(
+                      offset: Offset(
+                          0, _BrandScene.floatDy(_controller.value, phase)),
+                      child: child,
+                    ),
+                    child: Opacity(
+                      opacity: _BrandScene._logoOpacity,
+                      child: DriveIcon(driveType: type, size: size),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -1057,42 +1112,24 @@ class _BrandScenePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.translate(_BrandScene.origin.dx, _BrandScene.origin.dy);
 
-    _place(canvas, const Offset(-116, -4), -10, 0.00, _folder);
-    _place(canvas, const Offset(-66, -70), 8, 0.35, _picture);
-    _place(canvas, const Offset(114, -30), 9, 0.55, _document);
-    _place(canvas, const Offset(60, -84), 0, 0.80, _cloud);
+    _place(canvas, const Offset(-112, -2), -10, 0.00, _folder);
+    _place(canvas, const Offset(-70, -66), 8, 0.35, _picture);
+    _place(canvas, const Offset(110, -26), 9, 0.55, _document);
+    _place(canvas, const Offset(58, -84), 0, 0.80, _cloud);
 
-    // 小点缀
-    _place(canvas, const Offset(150, -70), 0, 0.20, (c) {
+    // 一颗柠绿圆点提亮
+    _place(canvas, const Offset(-150, 42), 0, 0.20, (c) {
       c.drawCircle(Offset.zero, 4, Paint()..color = AppColors.lime);
-    });
-    _place(canvas, const Offset(-150, 44), 0, 0.65, (c) {
-      final p = Paint()
-        ..color = _mid
-        ..strokeWidth = 2.6
-        ..strokeCap = StrokeCap.round;
-      c.drawLine(const Offset(-5, 0), const Offset(5, 0), p);
-      c.drawLine(const Offset(0, -5), const Offset(0, 5), p);
-    });
-    _place(canvas, const Offset(-22, -90), 0, 0.45, (c) {
-      c.drawCircle(
-        Offset.zero,
-        4,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.4
-          ..color = _mid,
-      );
     });
   }
 
   /// 在 [at]（相对 logo 中心）处以 [deg] 倾斜绘制一个元素；[phase] 错开各自的浮动节奏
   void _place(Canvas canvas, Offset at, double deg, double phase,
       void Function(Canvas) draw) {
-    final dy = 2.5 * math.sin((progress.value + phase) * 2 * math.pi);
     canvas.save();
-    canvas.translate(at.dx, at.dy + dy);
+    canvas.translate(at.dx, at.dy + _BrandScene.floatDy(progress.value, phase));
     canvas.rotate(deg * math.pi / 180);
+    canvas.scale(_BrandScene._artScale);
     draw(canvas);
     canvas.restore();
   }
