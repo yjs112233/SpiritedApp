@@ -1151,7 +1151,8 @@ IconData _actionIcon(String action) {
   if (action.contains('详情')) return Icons.article_outlined;
   if (action.contains('同步模式')) return Icons.sync_alt_rounded;
   if (action.contains('同步日志')) return Icons.history_rounded;
-  if (action.contains('续传') || action.contains('恢复') || action.contains('同步')) {
+  if (action.contains('续传') || action.contains('恢复') || action.contains('同步') ||
+      action.contains('再次执行')) {
     return Icons.play_arrow_rounded;
   }
   if (action.contains('定时')) return Icons.schedule_rounded;

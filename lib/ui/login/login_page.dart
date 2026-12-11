@@ -25,6 +25,7 @@ import '../../core/http_client.dart';
 import '../../core/store.dart';
 import '../../theme.dart';
 import '../../widgets/click_captcha_sheet.dart';
+import '../../widgets/common.dart';
 import '../shell.dart';
 
 enum _LoginMode { sms, password }
@@ -888,12 +889,8 @@ class LoginBackdrop {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // logo：透明底原图直接悬浮在氛围渐变上，无底座无装饰
-                Image.asset(
-                  'assets/images/logo0.png',
-                  width: compact ? 84 : 104,
-                  fit: BoxFit.contain,
-                ),
+                // logo + 产品语义装饰层：柔光底 + 环绕的云盘/同步/传输/安全符号
+                _buildLogo(compact: compact),
                 SizedBox(height: compact ? 8 : 10),
                 // 字标：Qian 墨色 + Clouds 品牌蓝（数字/拉丁专用字体）
                 Text.rich(
@@ -926,6 +923,77 @@ class LoginBackdrop {
           ),
         ),
       ),
+    );
+  }
+
+  /// logo 及产品语义装饰层：居中柔光圆晕打底，四周环绕
+  /// 云朵 / 文件夹 / 文件语义符号 + 阿里云盘、115、百度网盘的简化盘标，
+  /// 以低透明度点缀，呼应多云产品能力又不抢 logo 主体。
+  static Widget _buildLogo({required bool compact}) {
+    final w = compact ? 148.0 : 176.0;
+    final h = compact ? 104.0 : 124.0;
+    final glow = (compact ? 112.0 : 132.0);
+    return SizedBox(
+      width: w,
+      height: h,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          // 柔光圆晕：与顶部氛围光同色系，把 logo 托起来
+          Container(
+            width: glow,
+            height: glow,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: RadialGradient(
+                colors: [
+                  AppColors.primary.withValues(alpha: 0.07),
+                  AppColors.primary.withValues(alpha: 0),
+                ],
+              ),
+            ),
+          ),
+          // 环绕装饰（按画布比例定位，compact 下位置同样自适应）：
+          // 上：云朵、文件；下：文件夹；左/右/下：阿里、115、百度简化盘标
+          Align(
+            alignment: const Alignment(-0.28, -1),
+            child: _faintIcon(Icons.cloud_rounded, 18),
+          ),
+          Align(
+            alignment: const Alignment(0.78, -0.82),
+            child: _faintIcon(Icons.insert_drive_file_outlined, 15),
+          ),
+          Align(
+            alignment: const Alignment(-0.82, 0.94),
+            child: _faintIcon(Icons.folder_rounded, 16),
+          ),
+          Align(alignment: const Alignment(-1, -0.08), child: _faintDrive('alicloud')),
+          Align(alignment: const Alignment(1, -0.14), child: _faintDrive('drive115')),
+          Align(alignment: const Alignment(0.6, 1), child: _faintDrive('baidu')),
+          // 半透明 logo：色彩融入浅蓝氛围底，避免色块过重显得生硬
+          Opacity(
+            opacity: 0.82,
+            child: Image.asset(
+              'assets/images/logo0.png',
+              width: compact ? 84 : 104,
+              fit: BoxFit.contain,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 装饰符号：品牌色 16% 透明度，弱到只作氛围点缀
+  static Widget _faintIcon(IconData icon, double size) {
+    return Icon(icon, size: size, color: AppColors.primary.withValues(alpha: 0.16));
+  }
+
+  /// 简化盘标：小尺寸 + 40% 透明度，读得出来源又不喧宾夺主
+  static Widget _faintDrive(String driveType) {
+    return Opacity(
+      opacity: 0.4,
+      child: DriveIcon(driveType: driveType, size: 16),
     );
   }
 }

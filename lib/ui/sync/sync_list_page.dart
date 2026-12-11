@@ -739,7 +739,8 @@ class _SyncListPageState extends State<SyncListPage>
       case 'complate':
         return Icons.check_rounded;
       case 'stop':
-        return Icons.pause_rounded;
+        // 停止语义用方形停止符，与暂停（两竖条）区分
+        return Icons.stop_rounded;
       default:
         return Icons.sync_rounded;
     }

@@ -6,6 +6,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -110,6 +111,7 @@ class _TransferListPageState extends State<TransferListPage>
         _startProgressPolling(formatted);
         _startWaitPolling(formatted);
         _loadDoneDetails(formatted);
+        _loadPausedProgress(formatted);
         return;
       }
     }
@@ -128,6 +130,7 @@ class _TransferListPageState extends State<TransferListPage>
       _startProgressPolling(formatted);
       _startWaitPolling(formatted);
       _loadDoneDetails(formatted);
+      _loadPausedProgress(formatted);
     } catch (_) {
       if (!silent) setState(() => _loading = false);
     }
@@ -249,6 +252,35 @@ class _TransferListPageState extends State<TransferListPage>
     }
   }
 
+  // ===================== 暂停任务补拉进度（一次性） =====================
+
+  /// 暂停中的任务复用运行卡展示，需要把后端 session 上缓存的进度回填出来；
+  /// 有则显示缓存进度，无（接口无数据/无 session）才停留在 0。
+  /// 仅一次性拉取，不进入轮询循环（恢复运行后由常规轮询接管）。
+  void _loadPausedProgress(List<Map<String, dynamic>> list) {
+    for (final task in list) {
+      if (task['isPause'] != true) continue;
+      if ((task['sessionId'] ?? '') == '') continue;
+      TransferApi.getTransferProgress(task['sessionId']).then((progress) {
+        if (!mounted || progress == null) return;
+        final idx = _list.indexWhere((t) => t['id'] == task['id']);
+        if (idx == -1) return;
+        // 请求返回前任务可能已被恢复/停止：非暂停态交给轮询或详情刷新，不回填
+        if (_list[idx]['isPause'] != true) return;
+        // 注意：暂停态下后端 progress 固定回 finishedJob=true（见
+        // TansferServiceImpl.progress：PAUSE/DONE 会补 finishedJob），
+        // 它只标记「不在传输」，不代表任务结束——Redis 缓存的进度字段照常回填；
+        // Redis 无缓存时各字段为空，_applyProgress 自然落 0（即「无值显示 0」）。
+        _applyProgress(task['id'], progress);
+        // 暂停态没有实时速度/剩余时间，清掉缓存里的脏值，只保留进度与计数
+        setState(() {
+          _list[idx]['speed'] = '';
+          _list[idx]['timeRemaining'] = '';
+        });
+      }).catchError((_) {});
+    }
+  }
+
   // ===================== 进度轮询（while 循环模式） =====================
 
   void _startProgressPolling(List<Map<String, dynamic>> list) {
@@ -311,6 +343,9 @@ class _TransferListPageState extends State<TransferListPage>
       }
       if (formatted['isDone'] == true) {
         _loadDoneDetails([formatted]);
+      }
+      if (formatted['isPause'] == true) {
+        _loadPausedProgress([formatted]);
       }
     } catch (_) {}
   }
@@ -498,6 +533,9 @@ class _TransferListPageState extends State<TransferListPage>
           _list[idx]['isPause'] = true;
           _list[idx]['statusLabel'] = '暂停';
           _list[idx]['statusColor'] = 0xFFFF9500;
+          // 暂停即无实时速度/剩余时间，清掉最后一次轮询的脏值（进度保留）
+          _list[idx]['speed'] = '';
+          _list[idx]['timeRemaining'] = '';
         });
       }
     } catch (e) {
@@ -608,15 +646,24 @@ class _TransferListPageState extends State<TransferListPage>
     }
   }
 
-  /// 更多操作（对应 Web 更多菜单）：任务详情收敛到此，续传/再次执行已上卡片按钮
+  /// 更多操作（对应 Web 更多菜单）：任务详情收敛到此，续传/再次执行已上卡片按钮；
+  /// 成功态的「再次执行」也收敛在此（卡片上不再展示）
   Future<void> _moreActions(Map<String, dynamic> task) async {
-    final idx = await showActionSheet(context, actions: const ['任务详情', '删除任务']);
+    final actions = [
+      if (TaskUtils.isSuccess(task['status']?.toString())) '再次执行',
+      '任务详情',
+      '删除任务',
+    ];
+    final idx = await showActionSheet(context, actions: actions);
     if (idx == null) return;
-    switch (idx) {
-      case 0:
+    switch (actions[idx]) {
+      case '任务详情':
         _goDetail(task);
         break;
-      case 1:
+      case '再次执行':
+        _restartTask(task);
+        break;
+      case '删除任务':
         _deleteTask(task);
         break;
     }
@@ -703,29 +750,45 @@ class _TransferListPageState extends State<TransferListPage>
   Widget _buildTaskCard(Map<String, dynamic> task) {
     final percent = _num(task['percent']);
 
-    // 运行态走专属的品牌渐变卡（见 _buildRunningCard），其余状态走静止态白卡
-    if (task['isRunning'] == true) return _buildRunningCard(task, percent);
+    // 运行态与暂停态走品牌渐变卡（见 _buildRunningCard）：暂停是运行中的
+    // 临时操作，卡面风格与运行态保持一致；其余状态走静止态白卡
+    if (task['isRunning'] == true || task['isPause'] == true) {
+      return _buildRunningCard(task, percent);
+    }
     return _buildIdleCard(task);
   }
 
-  // ===================== 静止态任务卡（等待 / 暂停 / 已结束） =====================
+  // ===================== 静止态任务卡（等待 / 已结束） =====================
 
   /// 静止态白卡，三段式（与同步页静止态卡同一套语言）：
   /// 状态图标底座 + 任务名 + 结果摘要副行 + 状态胶囊 → 源/目标路径 →
-  /// 结束时间（靠左）+ 操作（靠右）。
-  /// 等待中在路径下方多一条细的循环进度条；没有任何操作与时间时不渲染底部行。
+  /// 操作（靠右）。
+  /// 等待态图标底座与状态胶囊点亮为品牌蓝（呼应运行态主色，示意即将开始）。
   /// 仅改视觉：按钮回调与出现条件和原白卡完全一致。
   Widget _buildIdleCard(Map<String, dynamic> task) {
     final status = task['status']?.toString();
-    final statusColor = Color(task['statusColor'] is int ? task['statusColor'] : 0xFFCCCCCC);
     final isDone = task['isDone'] == true;
-    final isPause = task['isPause'] == true;
     final isWaiting = task['isWaiting'] == true;
-    final endText = isDone ? _endTimeText(task) : '';
+    final isSuccess = TaskUtils.isSuccess(status);
+    // 成功/大部分成功/部分成功/取消/失败共用「实心圆形 + 白色加粗符号」徽记
+    // （成功绿对勾、大部分成功草绿对勾、部分成功橙对勾、取消浅灰对勾、失败淡红叉）
+    final isCanceled = TaskUtils.isCanceled(status);
+    final isFail = TaskUtils.isFail(status);
+    final isMostSuccess = TaskUtils.isMostSuccess(status);
+    final isLessSuccess = TaskUtils.isLessSuccess(status);
+    final isBadge = isSuccess || isCanceled || isFail || isMostSuccess || isLessSuccess;
+    // 等待态：时间漏斗图标与状态胶囊统一用品牌蓝，其余状态沿用状态色
+    final statusColor = isWaiting
+        ? AppColors.primary
+        : Color(task['statusColor'] is int ? task['statusColor'] : 0xFFCCCCCC);
     final summary = _buildIdleSummary(task, status);
+    // 等待态没有底部操作行，补充描述留在任务名下方；
+    // 已结束的补充描述移到底部操作行左侧（与更多功能栏同行）
+    final headSummary = isWaiting ? summary : null;
+    final footSummary = isDone ? summary : null;
 
     return TabCard(
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
       // 仅 done_ 开头的结束任务可查看详情；等待/暂停点卡片不进详情
       onTap: isDone ? () => _goDetail(task) : null,
       child: Column(
@@ -733,18 +796,50 @@ class _TransferListPageState extends State<TransferListPage>
         children: [
           Row(
             children: [
-              // 状态图标底座：颜色跟随状态
+              // 状态图标底座：颜色跟随状态；成功/大部分成功/部分成功/取消/失败为
+              // 实心圆形徽记 + 白色符号（成功绿对勾、大部分成功草绿对勾、
+              // 部分成功橙对勾、取消浅灰对勾、失败淡红叉），比其他状态的底座更小
               Container(
-                width: 40,
-                height: 40,
+                width: isBadge ? 20 : 36,
+                height: isBadge ? 20 : 36,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: statusColor.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(13),
+                  color: isBadge
+                      ? (isCanceled
+                          ? const Color(0xFFBDBDBD)
+                          : isFail
+                              ? const Color(0xFFFF7370)
+                              : statusColor)
+                      : statusColor.withValues(alpha: 0.12),
+                  // 徽记态为圆形底座，其余状态保持圆角方形
+                  borderRadius: BorderRadius.circular(isBadge ? 10 : 13),
                 ),
-                child: Icon(_statusIcon(status), size: 21, color: statusColor),
+                // 等待态：动态翻转的沙漏（见 _WaitingHourglass），其余状态为静态图标；
+                // 符号叠一层亚像素偏移的同形图标，视觉上加粗笔画
+                child: isWaiting
+                    ? _WaitingHourglass(color: statusColor)
+                    : isBadge
+                        ? Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              Icon(
+                                isFail ? Icons.close_rounded : Icons.check_rounded,
+                                size: 11,
+                                color: Colors.white,
+                              ),
+                              Transform.translate(
+                                offset: const Offset(0.4, 0.4),
+                                child: Icon(
+                                  isFail ? Icons.close_rounded : Icons.check_rounded,
+                                  size: 11,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ],
+                          )
+                        : Icon(_statusIcon(status), size: 18, color: statusColor),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 13),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -755,9 +850,9 @@ class _TransferListPageState extends State<TransferListPage>
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: kTabInk),
                     ),
-                    if (summary != null) ...[
-                      const SizedBox(height: 3),
-                      summary,
+                    if (headSummary != null) ...[
+                      const SizedBox(height: 4),
+                      headSummary,
                     ],
                   ],
                 ),
@@ -776,46 +871,23 @@ class _TransferListPageState extends State<TransferListPage>
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 18),
           // 源/目标路径（点击查看完整路径）
           _buildPathRow(task, false),
-          // 等待中：细的不确定（循环）进度条
-          if (isWaiting) ...[
-            const SizedBox(height: 12),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: const LinearProgressIndicator(
-                value: null,
-                minHeight: 4,
-                backgroundColor: AppColors.primaryLight,
-                valueColor: AlwaysStoppedAnimation(AppColors.primary),
-              ),
-            ),
-          ],
-          // 操作行：pause=恢复；
-          // done=结束时间（靠左）+ 续传（断点续传）/再次执行（全量重扫）+ 更多（详情/删除）
-          if (isPause || isDone) ...[
-            const SizedBox(height: 10),
+          // 操作行：补充描述（靠左）；
+          // done=续传（断点续传）/再次执行（全量重扫）+ 更多（详情/删除）（靠右）；
+          // 成功态不再上卡片按钮，「再次执行」收入更多菜单
+          if (isDone) ...[
+            const SizedBox(height: 16),
             Row(
               children: [
-                Expanded(
-                  child: Text(
-                    endText,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 11, color: AppColors.textWeak),
-                  ),
-                ),
-                if (isPause)
-                  _actionChip('恢复', Icons.play_arrow, AppColors.success, () => _resumeTask(task))
-                else ...[
-                  if (_canContinue(task))
-                    _actionChip('续传', Icons.restart_alt, AppColors.primary, () => _continueTask(task))
-                  else
-                    _actionChip('再次执行', Icons.restart_alt, AppColors.primary, () => _restartTask(task)),
-                  const SizedBox(width: 8),
-                  _actionChip('', Icons.more_horiz, AppColors.textSub, () => _moreActions(task)),
-                ],
+                if (footSummary != null) Expanded(child: footSummary),
+                if (_canContinue(task))
+                  _actionChip('续传', Icons.restart_alt, kTabInk, () => _continueTask(task))
+                else if (!TaskUtils.isSuccess(status))
+                  _actionChip('再次执行', Icons.play_arrow, AppColors.primary, () => _restartTask(task)),
+                const SizedBox(width: 8),
+                _actionChip('', Icons.more_horiz, AppColors.textSub, () => _moreActions(task)),
               ],
             ),
           ],
@@ -839,53 +911,21 @@ class _TransferListPageState extends State<TransferListPage>
   }
 
   /// 静止态卡片副行：
-  /// - 等待 / 暂停：一句状态说明；
-  /// - 已结束：计数摘要「共 N 项 · 成功 a · 失败 m」（全部成功时省略成功数，
-  ///   失败数标红）；计数尚未拉到（或为 0）时回落为一句结果说明。
+  /// - 等待：一句状态说明；
+  /// - 已结束：一句结果说明（计数摘要「共 N 项 · 成功 a · 失败 m」已按要求移除）。
+  /// （暂停态已改走运行卡 _buildRunningCard，不再进入白卡。）
   Widget? _buildIdleSummary(Map<String, dynamic> task, String? status) {
     const style = TextStyle(fontSize: 12, color: AppColors.textWeak);
     Widget line(String text) =>
         Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
 
     if (TaskUtils.isWaiting(status)) return line('排队等待中，轮到后自动开始');
-    if (TaskUtils.isPause(status)) return line('已暂停，恢复后继续传输');
     if (!TaskUtils.isDone(status)) return null;
-
-    final total = _num(task['totalAll']).toInt();
-    final success = _num(task['successCount']).toInt();
-    final failed = _num(task['failedCount']).toInt();
-    if (total <= 0) {
-      if (TaskUtils.isSuccess(status)) return line('全部传输完成');
-      if (TaskUtils.isFail(status)) return line('传输失败');
-      if (TaskUtils.isCanceled(status)) return line('任务已取消');
-      if (TaskUtils.isOverLimit(status)) return line('文件数超出上限');
-      return line('传输已结束');
-    }
-    return Text.rich(
-      TextSpan(
-        text: '共 $total 项',
-        children: [
-          if (success < total) TextSpan(text: ' · 成功 $success'),
-          if (failed > 0)
-            TextSpan(
-              text: ' · 失败 $failed',
-              style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w500),
-            ),
-        ],
-      ),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: style,
-    );
-  }
-
-  /// 已结束任务的结束时间（取 session.endTime；数值按毫秒时间戳格式化），无则为空
-  static String _endTimeText(Map<String, dynamic> task) {
-    final session = task['session'];
-    final raw = session is Map ? session['endTime'] : null;
-    if (raw == null) return '';
-    final text = raw is num ? Formatters.formatDateTime(raw) : raw.toString().trim();
-    return text.isEmpty ? '' : '结束于 $text';
+    if (TaskUtils.isSuccess(status)) return line('全部传输完成');
+    if (TaskUtils.isFail(status)) return line('传输失败');
+    if (TaskUtils.isCanceled(status)) return line('任务已取消');
+    if (TaskUtils.isOverLimit(status)) return line('文件数超出上限');
+    return line('传输已结束');
   }
 
   // ===================== 运行态任务卡 =====================
@@ -901,6 +941,8 @@ class _TransferListPageState extends State<TransferListPage>
     final expanded = task['expanded'] == true;
     final speed = _speedText(task['speed']).trim();
     final remaining = (task['timeRemaining'] ?? '').toString();
+    // 暂停态：复用运行卡面（临时停顿，非终态），冻结流光、切换操作按钮
+    final isPause = task['isPause'] == true;
 
     return Container(
       clipBehavior: Clip.antiAlias,
@@ -927,7 +969,7 @@ class _TransferListPageState extends State<TransferListPage>
           Positioned(right: -70, top: -90, child: _glow(240, const Color(0xFF6C96FF), 0.26)),
           Positioned(left: -80, bottom: -110, child: _glow(230, const Color(0xFF4FD6C4), 0.20)),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -957,7 +999,11 @@ class _TransferListPageState extends State<TransferListPage>
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const PulseDot(),
+                          // 暂停态信号点换成静态暂停符号（呼吸点只在真正传输中跳动）
+                          if (isPause)
+                            const Icon(Icons.pause_rounded, size: 11, color: Colors.white)
+                          else
+                            const PulseDot(),
                           const SizedBox(width: 5),
                           Text(
                             task['statusLabel']?.toString() ?? '运行中',
@@ -972,7 +1018,7 @@ class _TransferListPageState extends State<TransferListPage>
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 14),
                 // 大号百分比（左） + 速度 / 剩余时间（右）
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
@@ -1009,34 +1055,23 @@ class _TransferListPageState extends State<TransferListPage>
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
-                _ShimmerProgressBar(value: percent / 100),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
+                _ShimmerProgressBar(value: percent / 100, paused: isPause),
+                const SizedBox(height: 16),
                 // 源/目标路径
                 _buildPathRow(task, true, onTint: true),
-                const SizedBox(height: 10),
-                // 运行中统计（对齐 Web）：已传文件/总文件 · 已传大小/总大小；
-                // 扫描完成且存在跳过文件时右侧追加橙色「跳过」徽标
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '文件 ${_num(task['successCount']).toInt()}/${_num(task['totalAll']).toInt()}'
-                        ' · ${task['streamSize'] ?? '0 B'}/${task['totalSize'] ?? '0 B'}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 11.5, color: AppColors.textSub),
-                      ),
-                    ),
-                    if (task['overCount'] == true && _num(task['skipFiles']).toInt() > 0) ...[
-                      const SizedBox(width: 6),
-                      _skipBadge(task),
-                    ],
-                  ],
+                const SizedBox(height: 14),
+                // 运行中统计（对齐 Web）：已传文件/总文件 · 已传大小/总大小
+                Text(
+                  '文件 ${_num(task['successCount']).toInt()}/${_num(task['totalAll']).toInt()}'
+                  ' · ${task['streamSize'] ?? '0 B'}/${task['totalSize'] ?? '0 B'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11.5, color: AppColors.textSub),
                 ),
                 // 运行中文件明细（展开后展示）：白色内嵌面板，内部配色沿用白卡
                 if (expanded && hasItems) ..._buildStreamItems(task['streamItems'] as List, bg: Colors.white),
-                const SizedBox(height: 12),
+                const SizedBox(height: 16),
                 // 操作行：展开明细靠左（有明细时），暂停/停止靠右
                 Row(
                   children: [
@@ -1066,25 +1101,37 @@ class _TransferListPageState extends State<TransferListPage>
                       )
                     else
                       const Spacer(),
-                    // 暂停仅在扫描完成后显示（对齐 Web：running && overCount）；
-                    // 停止对任何 running 任务可用
-                    if (task['overCount'] == true) ...[
+                    if (isPause) ...[
+                      // 暂停态仅「恢复」（对齐 Web：后端 stop 只处理 RUNNING，
+                      // 暂停 session 停止会被静默忽略；要停止需先恢复再停）
                       TabActionButton(
-                        label: '暂停',
-                        icon: Icons.pause,
-                        color: AppColors.warning,
+                        label: '恢复',
+                        icon: Icons.play_arrow,
+                        color: AppColors.success,
                         background: Colors.white,
-                        onTap: () => _pauseTask(task),
+                        onTap: () => _resumeTask(task),
                       ),
-                      const SizedBox(width: 8),
+                    ] else ...[
+                      // 暂停仅在扫描完成后显示（对齐 Web：running && overCount）
+                      if (task['overCount'] == true) ...[
+                        TabActionButton(
+                          label: '暂停',
+                          icon: Icons.pause,
+                          color: AppColors.warning,
+                          background: Colors.white,
+                          onTap: () => _pauseTask(task),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      // 停止仅运行态可用（对齐 Web：v-if="getStatus(item).running"）
+                      TabActionButton(
+                        label: '停止',
+                        icon: Icons.stop,
+                        color: AppColors.danger,
+                        background: Colors.white,
+                        onTap: () => _stopTask(task),
+                      ),
                     ],
-                    TabActionButton(
-                      label: '停止',
-                      icon: Icons.stop,
-                      color: AppColors.danger,
-                      background: Colors.white,
-                      onTap: () => _stopTask(task),
-                    ),
                   ],
                 ),
               ],
@@ -1293,39 +1340,35 @@ class _TransferListPageState extends State<TransferListPage>
     );
   }
 
-  /// 单侧路径摘要：logo + 固定宽度灰底胶囊，源/目标等宽对称；
-  /// 路径过长时直接截断（无省略号，如 百度网盘/Test），
+  /// 单侧路径摘要：盘 logo 收入固定宽度的灰底胶囊内（logo + 路径 + 展开角标），
+  /// 源/目标等宽对称；路径过长时直接截断（无省略号，如 百度网盘/Test），
   /// 尾部展开角标提示可点击查看完整路径
   Widget _buildPathSide(String? driveType, String? path, {bool onTint = false}) {
     final p = (path ?? '').isEmpty ? '/' : path!;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        DriveIcon(driveType: driveType ?? '', size: 15),
-        const SizedBox(width: 4),
-        Container(
-          width: 96,
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-          decoration: BoxDecoration(
-            color: onTint ? Colors.white.withValues(alpha: 0.85) : AppColors.pageBg,
-            borderRadius: BorderRadius.circular(6),
+    return Container(
+      // logo 入胶囊后整体加宽 16，保持路径文字的可视宽度与旧版一致
+      width: 112,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: onTint ? Colors.white.withValues(alpha: 0.85) : AppColors.pageBg,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        children: [
+          DriveIcon(driveType: driveType ?? '', size: 15),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Text(
+              p,
+              maxLines: 1,
+              overflow: TextOverflow.clip,
+              style: const TextStyle(fontSize: 11.5, color: AppColors.textSub),
+            ),
           ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  p,
-                  maxLines: 1,
-                  overflow: TextOverflow.clip,
-                  style: const TextStyle(fontSize: 11.5, color: AppColors.textSub),
-                ),
-              ),
-              const SizedBox(width: 2),
-              const Icon(Icons.unfold_more, size: 10, color: AppColors.textWeak),
-            ],
-          ),
-        ),
-      ],
+          const SizedBox(width: 2),
+          const Icon(Icons.unfold_more, size: 10, color: AppColors.textWeak),
+        ],
+      ),
     );
   }
 
@@ -1410,40 +1453,67 @@ class _TransferListPageState extends State<TransferListPage>
     if (s.endsWith('/s')) return '  $s';
     return '  $s/s';
   }
+}
 
-  /// 跳过徽标（对齐 Web tl-skip-badge）：橙色胶囊「跳过 N (大小)」，
-  /// 仅扫描完成且有跳过文件时由调用方决定显示
-  Widget _skipBadge(Map<String, dynamic> task) {
-    final n = _num(task['skipFiles']).toInt();
-    final size = (task['skipSize'] ?? '').toString();
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(
-        color: AppColors.warningSoft,
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.skip_next, size: 12, color: AppColors.warning),
-          const SizedBox(width: 2),
-          Text(
-            '跳过 $n${size.isNotEmpty ? ' ($size)' : ''}',
-            style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w500, color: AppColors.warning),
-          ),
-        ],
-      ),
+/// 等待态时间漏斗：模拟沙漏「静置 → 快速翻面 180°」的周期动画（2.4s/轮，
+/// 前 70% 静置、后 30% 翻转），示意任务正在排队等待中。
+class _WaitingHourglass extends StatefulWidget {
+  const _WaitingHourglass({required this.color});
+
+  final Color color;
+
+  @override
+  State<_WaitingHourglass> createState() => _WaitingHourglassState();
+}
+
+class _WaitingHourglassState extends State<_WaitingHourglass>
+    with SingleTickerProviderStateMixin {
+  // 注意：controller 必须在 initState 中创建，
+  // late final 字段初始化是惰性的，未 build 就 unmount 会抛 LateInitializationError
+  late final AnimationController _c;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 2400))..repeat();
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (_, __) {
+        final t = _c.value;
+        // 前 70% 保持不动，后 30% 用 easeInOut 快速翻 180°，周而复始
+        final double angle = t < 0.7
+            ? 0
+            : Curves.easeInOut.transform((t - 0.7) / 0.3) * math.pi;
+        return Transform.rotate(
+          angle: angle,
+          child: Icon(Icons.hourglass_top_rounded, size: 18, color: widget.color),
+        );
+      },
     );
   }
 }
 
 /// 运行态进度条：浅蓝轨 + 品牌渐变填充，
-/// 填充段上有一道白色流光自左向右扫过（1.8s 循环），进度变化 800ms 平滑过渡
+/// 填充段上有一道白色流光自左向右扫过（1.8s 循环），进度变化 800ms 平滑过渡；
+/// [paused] 为 true（任务暂停）时停止流光扫描，只保留静态填充
 class _ShimmerProgressBar extends StatefulWidget {
-  const _ShimmerProgressBar({required this.value});
+  const _ShimmerProgressBar({required this.value, this.paused = false});
 
   /// 0~1
   final double value;
+
+  /// 暂停：冻结流光动画
+  final bool paused;
 
   @override
   State<_ShimmerProgressBar> createState() => _ShimmerProgressBarState();
@@ -1451,8 +1521,27 @@ class _ShimmerProgressBar extends StatefulWidget {
 
 class _ShimmerProgressBarState extends State<_ShimmerProgressBar>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _c =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 1800))..repeat();
+  // controller 必须在 initState 创建：late final 字段初始化是惰性的，
+  // 未 build 就 unmount 会抛 LateInitializationError
+  late final AnimationController _c;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800));
+    if (!widget.paused) _c.repeat();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ShimmerProgressBar old) {
+    super.didUpdateWidget(old);
+    if (widget.paused == old.paused) return;
+    if (widget.paused) {
+      _c.stop();
+    } else {
+      _c.repeat();
+    }
+  }
 
   @override
   void dispose() {

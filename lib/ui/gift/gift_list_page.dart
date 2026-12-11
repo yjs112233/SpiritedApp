@@ -762,8 +762,9 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
     );
   }
 
-  /// 配额行：左侧配额大字 + 同基线小标签（「传输配额」，按量卡为「/ 份」）；
-  /// 按量卡右侧为胶囊份数步进（− N份 +），N 同时联动卡内价格与下方权益栏的总配额。
+  /// 配额行：左侧配额大字 + 同基线小标签（「传输配额」，按量卡为「/ 月」）；
+  /// 按量卡右侧为胶囊月数步进（− N +），N 同时联动卡内配额大字、价格
+  /// 与下方权益栏的总配额。
   Widget _buildSizeRow(Map<String, dynamic> card, Color color, {required bool stepper}) {
     return SizedBox(
       height: 34,
@@ -779,7 +780,8 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
                 textBaseline: TextBaseline.alphabetic,
                 children: [
                   Text(
-                    _sizeOf(card),
+                    // 配额大字随步进联动：1 月 → 1TB，2 月 → 2TB…
+                    _sizeOf(card, times: stepper ? _multiNum : 1),
                     style: TextStyle(
                       fontSize: 28,
                       height: 1.1,
@@ -789,7 +791,7 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    stepper ? '/ 份' : '传输配额',
+                    stepper ? '/ 月' : '传输配额',
                     style: const TextStyle(fontSize: 11.5, color: AppColors.textWeak),
                   ),
                 ],
@@ -812,7 +814,7 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
                   ConstrainedBox(
                     constraints: const BoxConstraints(minWidth: 36),
                     child: Text(
-                      '$_multiNum份',
+                      '$_multiNum',
                       textAlign: TextAlign.center,
                       style: const TextStyle(
                         fontSize: 13,
@@ -956,7 +958,8 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
               ),
               if (times > 1)
                 Text(
-                  '${_sizeOf(selected)} × $times 份',
+                  // 单月配额 × 购买月数，如「1TB × 3 /月」
+                  '${_sizeOf(selected)} × $times /月',
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color),
                 ),
             ],
@@ -994,46 +997,42 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
   }
 
   Widget _buildBenefitList(List<String> items) {
-    // 左右两栏独立排版：奇偶下标分列，两栏各自自上而下堆叠（masonry）。
-    // 原 Wrap 按行流式排布，每行高度取两侧最大值，左侧文案换行变高会把右侧
-    // 下一行的项一起顶下去（一边换行影响另一边）。拆成两个独立 Column 后，
-    // 任意一侧文案偏长换行只撑高所在栏，不影响另一栏各项位置与间距；
-    // 两栏宽度用 Expanded 均分，保证与卡片同宽对齐。
-    final left = <Widget>[];
-    final right = <Widget>[];
-    for (var i = 0; i < items.length; i++) {
-      (i.isEven ? left : right).add(_buildBenefitItem(items[i]));
-    }
-    return Row(
+    // 单列排版：每条权益独占一行，文案过长时自动换行；
+    // 条目间以细分隔线分隔，形成清单结构（不加底层面板，保持权益卡本身的白底）
+    return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: left),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: right),
-        ),
+        for (var i = 0; i < items.length; i++) ...[
+          _buildBenefitItem(items[i]),
+          if (i != items.length - 1)
+            const Divider(height: 1, thickness: 0.6, color: AppColors.border),
+        ],
       ],
     );
   }
 
-  /// 单条权益：勾选图标 + 文案（文案在所在栏内自然换行接续显示，仅撑高本栏）
+  /// 单条权益：主色浅底圆形对勾徽标 + 文案（整行宽度，自然换行）
   Widget _buildBenefitItem(String text) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Padding(
-            padding: EdgeInsets.only(top: 1),
-            child: Icon(Icons.check_circle, size: 13, color: AppColors.primary),
+          Container(
+            width: 18,
+            height: 18,
+            margin: const EdgeInsets.only(top: 1),
+            decoration: BoxDecoration(
+              color: AppColors.primary.withValues(alpha: 0.10),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(Icons.check_rounded, size: 12, color: AppColors.primary),
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 8),
           Expanded(
             child: Text(
               text,
-              style: const TextStyle(fontSize: 12, height: 1.35, color: AppColors.textSub),
+              style: const TextStyle(fontSize: 12.5, height: 1.4, color: AppColors.textSub),
             ),
           ),
         ],
