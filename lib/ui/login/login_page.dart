@@ -2,8 +2,7 @@
 ///
 /// 布局：整页淡蓝氛围渐变 + 顶部居中柔光；品牌区居中对称（无底座悬浮 logo → QianClouds 大字标
 /// → slogan），表单为白色大圆角悬浮卡片沉底。
-/// 品牌区背景为「多云轨道」：以 logo 为圆心的三道渐隐细弧 + 轨道上的语义节点（云/文件夹/同步/安全）
-/// + 沿弧线流动的数据光点，见 [_BrandOrbit]。
+/// 品牌区背景为扁平几何插画：logo 两侧散落文件夹、文档（带已同步角标）、图片、云朵，见 [_BrandScene]。
 /// 卡内顺序：模式标题/说明 → 输入框 → 协议 → 主按钮 → 其他登录方式（胶囊入口）。
 /// 输入框为浅灰填充无描边（聚焦主色描边），「获取验证码」内嵌在验证码输入框尾部。
 /// 空间不足时品牌区 FittedBox 先等比缩小（常规屏不出现滚动），仍放不下（如键盘弹起）才整页可滚动。
@@ -276,10 +275,7 @@ class _LoginPageState extends State<LoginPage> {
       body: Stack(
         children: [
           Positioned.fill(child: LoginBackdrop.buildBackground()),
-          // 顶部安全区不交给 SafeArea（由 buildTopBar 内部留白）：滚动视口从屏幕顶开始，
-          // 品牌区的轨道装饰才能延伸进状态栏区域，而不被视口裁出一条硬边
           SafeArea(
-            top: false,
             // 官方推荐模式：Scroll + ConstrainedBox(minHeight) + IntrinsicHeight + Expanded，
             // 表单整体贴底、空间不足时可滚动（docs: Expanding content to fit the viewport）
             child: LayoutBuilder(
@@ -294,9 +290,7 @@ class _LoginPageState extends State<LoginPage> {
                         // 矮屏用紧凑品牌区，保证表单卡片尽量首屏可见
                         Expanded(
                           child: LoginBackdrop.buildBrandZone(
-                              compact: constraints.maxHeight -
-                                      MediaQuery.paddingOf(ctx).top <
-                                  720),
+                              compact: constraints.maxHeight < 720),
                         ),
                         _buildBottomZone(),
                       ],
@@ -857,15 +851,12 @@ class LoginBackdrop {
   }
 
   /// 顶部返回按钮：清空路由栈进入（退出登录/401）时无上级页面则不显示
-  ///
-  /// 页面的 SafeArea 需设 `top: false`，状态栏留白由这里补（原因见 [_BrandOrbit]）。
   static Widget buildTopBar(BuildContext context) {
-    final inset = MediaQuery.paddingOf(context).top;
-    if (!Navigator.of(context).canPop()) return SizedBox(height: inset + 46);
+    if (!Navigator.of(context).canPop()) return const SizedBox(height: 46);
     return Align(
       alignment: Alignment.centerLeft,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(16, inset + 6, 16, 0),
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
         child: Material(
           color: Colors.white.withValues(alpha: 0.9),
           shape: const CircleBorder(),
@@ -900,7 +891,7 @@ class LoginBackdrop {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // logo + 「多云轨道」装饰层（柔光底 + 轨道/节点/流动光点）
+                // logo + 扁平插画装饰层（文件夹 / 文档 / 图片 / 云，见 _BrandScene）
                 _buildLogo(compact: compact),
                 SizedBox(height: compact ? 8 : 10),
                 // 字标：Qian 墨色 + Clouds 品牌蓝（数字/拉丁专用字体）
@@ -937,13 +928,13 @@ class LoginBackdrop {
     );
   }
 
-  /// logo 及「多云轨道」装饰层：居中柔光圆晕打底，[_BrandOrbit] 以 logo 为圆心铺在其后。
-  /// 轨道层用 Positioned 溢出本区域绘制（不参与布局），随 FittedBox 与 logo 同步缩放。
+  /// logo 及扁平插画装饰层：居中柔光圆晕打底，[_BrandScene] 以 logo 为中心铺在其后。
+  /// 插画层用 Positioned 溢出本区域绘制（不参与布局），随 FittedBox 与 logo 同步缩放。
   static Widget _buildLogo({required bool compact}) {
     final w = compact ? 148.0 : 176.0;
     final h = compact ? 104.0 : 124.0;
     final glow = (compact ? 112.0 : 132.0);
-    final orbit = _BrandOrbit.extent * (compact ? 0.84 : 1.0);
+    final k = compact ? 0.84 : 1.0;
     return SizedBox(
       width: w,
       height: h,
@@ -952,11 +943,11 @@ class LoginBackdrop {
         clipBehavior: Clip.none,
         children: [
           Positioned(
-            left: w / 2 - orbit,
-            top: h / 2 - orbit,
-            width: orbit * 2,
-            height: orbit * 2,
-            child: const FittedBox(child: _BrandOrbit()),
+            left: w / 2 - _BrandScene.origin.dx * k,
+            top: h / 2 - _BrandScene.origin.dy * k,
+            width: _BrandScene.canvas.width * k,
+            height: _BrandScene.canvas.height * k,
+            child: const FittedBox(child: _BrandScene()),
           ),
           // 柔光圆晕：与顶部氛围光同色系，把 logo 托起来
           Container(
@@ -987,67 +978,31 @@ class LoginBackdrop {
   }
 }
 
-// ============ 品牌区背景：多云轨道 ============
+// ============ 品牌区背景：扁平几何插画 ============
 
-/// 轨道上的语义节点：[ring] 轨道序号，[deg] 方位角（正上方为 0°，顺时针为正）
-class _OrbitNode {
-  const _OrbitNode(this.ring, this.deg, this.size, this.icon);
-
-  final int ring;
-  final double deg;
-  final double size;
-  final IconData icon;
-}
-
-/// 「多云轨道」装饰：把产品定位画成一张图 —— logo 是枢纽，多家网盘（节点）绕它运转，
-/// 数据（光点）沿轨道在节点之间流动。
+/// 品牌区背景插画：用几件「网盘里的东西」交代产品是做什么的，风格取扁平几何 ——
+/// 纯色色块、圆角、微倾斜，不用描边线条和光效。
 ///
-/// 构成（克制到三样，全部品牌蓝单色）：
-/// 1. 三道同心细弧：顶部最实，向两侧渐隐，到 logo 下方完全消失，不干扰字标与表单；
-/// 2. 四枚白色圆角节点：文件夹 / 云存储 / 安全 / 同步，左右错落、对角呼应；
-/// 3. 两颗带拖尾的光点：外圈「文件夹 → 云」顺时针、内圈「安全 → 同步」逆时针交替滑行，
-///    一去一回对应传输与同步。系统开启「减弱动态效果」时静止不画光点。
+/// 构成（logo 左右各一组，大小错落）：
+/// - 左：文件夹（双层蓝色块）+ 左上一张图片卡（白底，山形与一颗柠绿色太阳）
+/// - 右：文档（白底折角 + 三行文字条），右下角挂「已同步」对勾角标；右上一朵白色小云
+/// - 三处小点缀：柠绿圆点、浅蓝加号、蓝色小圆环
 ///
-/// 画布固定 [extent]×2 见方，圆心即 logo 中心；由 [LoginBackdrop._buildLogo] 定位。
-/// 装饰会画进状态栏区域，因此登录/注册页的 SafeArea 需 `top: false`，
-/// 否则会被滚动视口在状态栏下沿裁出硬边。
-class _BrandOrbit extends StatefulWidget {
-  const _BrandOrbit();
+/// 各元素以不同相位缓慢上下浮动（±2.5px，7 秒一周期）；系统开启「减弱动态效果」时静止。
+/// 所有元素都落在 logo 中心上方 100px 以内、左右 160px 以内，不会进入状态栏，
+/// 也避开了左上角返回按钮。
+class _BrandScene extends StatefulWidget {
+  const _BrandScene();
 
-  /// 画布半边长（略大于最外圈半径，两侧由屏幕边缘自然裁切）
-  static const double extent = 216;
-
-  /// 三道轨道半径（由内到外）
-  static const List<double> radii = [96, 142, 206];
-
-  // 节点方位（正上方为 0°，顺时针为正）：呈风车状错落 —— 左侧内高外低、右侧外高内低，
-  // 并避开左上角返回按钮与正上方状态栏。光点的起止角与之共用。
-  static const double _folderDeg = -97; // 外圈左下
-  static const double _cloudDeg = 48; // 外圈右上
-  static const double _shieldDeg = 100; // 内圈右下
-  static const double _syncDeg = -55; // 内圈左上
-
-  static const List<_OrbitNode> nodes = [
-    _OrbitNode(1, _folderDeg, 34, Icons.folder_outlined),
-    _OrbitNode(1, _cloudDeg, 34, Icons.cloud_outlined),
-    _OrbitNode(0, _shieldDeg, 30, Icons.verified_user_outlined),
-    _OrbitNode(0, _syncDeg, 28, Icons.sync_rounded),
-  ];
-
-  /// 方位角 → 画布坐标
-  static Offset pointOn(double radius, double deg) {
-    final a = deg * math.pi / 180;
-    return Offset(
-      extent + radius * math.sin(a),
-      extent - radius * math.cos(a),
-    );
-  }
+  /// 画布尺寸与 logo 中心在画布内的位置
+  static const Size canvas = Size(340, 220);
+  static const Offset origin = Offset(170, 112);
 
   @override
-  State<_BrandOrbit> createState() => _BrandOrbitState();
+  State<_BrandScene> createState() => _BrandSceneState();
 }
 
-class _BrandOrbitState extends State<_BrandOrbit>
+class _BrandSceneState extends State<_BrandScene>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
 
@@ -1055,13 +1010,13 @@ class _BrandOrbitState extends State<_BrandOrbit>
   void initState() {
     super.initState();
     _controller =
-        AnimationController(vsync: this, duration: const Duration(seconds: 8));
+        AnimationController(vsync: this, duration: const Duration(seconds: 7));
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // 跟随系统「减弱动态效果」：关闭时循环播放，开启时停住
+    // 跟随系统「减弱动态效果」：关闭时循环浮动，开启时停在初始位置
     if (MediaQuery.disableAnimationsOf(context)) {
       _controller.stop();
     } else if (!_controller.isAnimating) {
@@ -1077,187 +1032,196 @@ class _BrandOrbitState extends State<_BrandOrbit>
 
   @override
   Widget build(BuildContext context) {
-    const side = _BrandOrbit.extent * 2;
-    final still = MediaQuery.disableAnimationsOf(context);
     return IgnorePointer(
-      child: SizedBox(
-        width: side,
-        height: side,
-        child: Stack(
-          children: [
-            // 静态轨道与流动光点分层：光点每帧重绘时不连带重画轨道
-            const Positioned.fill(
-              child: RepaintBoundary(
-                child: CustomPaint(painter: _OrbitRingPainter()),
-              ),
-            ),
-            if (!still)
-              Positioned.fill(
-                child: RepaintBoundary(
-                  child: CustomPaint(painter: _OrbitFlowPainter(_controller)),
-                ),
-              ),
-            for (final n in _BrandOrbit.nodes) _buildNode(n),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// 节点：白色圆角小方块（呼应 App 内的网盘图标底座）+ 品牌蓝线性图标
-  Widget _buildNode(_OrbitNode n) {
-    final c = _BrandOrbit.pointOn(_BrandOrbit.radii[n.ring], n.deg);
-    return Positioned(
-      left: c.dx - n.size / 2,
-      top: c.dy - n.size / 2,
-      width: n.size,
-      height: n.size,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.92),
-          borderRadius: BorderRadius.circular(n.size * 0.34),
-          boxShadow: [
-            BoxShadow(
-              color: _gradStart.withValues(alpha: 0.14),
-              blurRadius: 12,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        child: Icon(
-          n.icon,
-          size: n.size * 0.54,
-          color: AppColors.primary.withValues(alpha: 0.78),
+      child: RepaintBoundary(
+        child: CustomPaint(
+          size: _BrandScene.canvas,
+          painter: _BrandScenePainter(_controller),
         ),
       ),
     );
   }
 }
 
-/// 静态层：三道渐隐细弧 + 几颗远处的小星点
-class _OrbitRingPainter extends CustomPainter {
-  const _OrbitRingPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const center = Offset(_BrandOrbit.extent, _BrandOrbit.extent);
-
-    // 扫描渐变控制弧线显隐（0 = 三点钟方向，顺时针）：
-    // 正上方最实，过水平线后迅速淡出，正下方约 120° 范围完全不画
-    SweepGradient fade(double peak) => SweepGradient(
-          colors: [
-            AppColors.primary.withValues(alpha: peak * 0.5),
-            AppColors.primary.withValues(alpha: 0),
-            AppColors.primary.withValues(alpha: 0),
-            AppColors.primary.withValues(alpha: peak * 0.5),
-            AppColors.primary.withValues(alpha: peak),
-            AppColors.primary.withValues(alpha: peak * 0.5),
-          ],
-          stops: const [0, 0.09, 0.41, 0.5, 0.75, 1],
-        );
-
-    // 由内到外逐圈变淡，拉开空间层次
-    const peaks = [0.26, 0.20, 0.13];
-    for (var i = 0; i < _BrandOrbit.radii.length; i++) {
-      final rect = Rect.fromCircle(center: center, radius: _BrandOrbit.radii[i]);
-      canvas.drawCircle(
-        center,
-        _BrandOrbit.radii[i],
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1
-          ..shader = fade(peaks[i]).createShader(rect),
-      );
-    }
-
-    // 星点：轨道上尚未点亮的「更多网盘」，一实两空，位置随意不对称
-    final solid = Paint()..color = AppColors.primary.withValues(alpha: 0.30);
-    final hollowFill = Paint()..color = _bgTop;
-    final hollow = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2
-      ..color = AppColors.primary.withValues(alpha: 0.34);
-    canvas.drawCircle(_BrandOrbit.pointOn(_BrandOrbit.radii[0], 22), 2.6, solid);
-    for (final p in [
-      _BrandOrbit.pointOn(_BrandOrbit.radii[1], -30),
-      _BrandOrbit.pointOn(_BrandOrbit.radii[2], 58),
-    ]) {
-      canvas.drawCircle(p, 3, hollowFill);
-      canvas.drawCircle(p, 3, hollow);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_OrbitRingPainter oldDelegate) => false;
-}
-
-/// 动态层：两颗带拖尾的数据光点，分别在外圈、内圈的两个节点之间滑行
-class _OrbitFlowPainter extends CustomPainter {
-  _OrbitFlowPainter(this.progress) : super(repaint: progress);
+class _BrandScenePainter extends CustomPainter {
+  _BrandScenePainter(this.progress) : super(repaint: progress);
 
   final Animation<double> progress;
 
+  // 色板：品牌蓝的三档浅色 + 白，柠绿只做一两处提亮
+  static const Color _mid = Color(0xFF8FAEFF);
+  static const Color _light = Color(0xFFB4C9FF);
+  static const Color _pale = Color(0xFFD3DFFF);
+
   @override
   void paint(Canvas canvas, Size size) {
-    final t = progress.value;
-    // 外圈：文件夹 → 云（顺时针越过顶部，占周期前半）
-    _comet(canvas,
-        ring: 1, from: _BrandOrbit._folderDeg, to: _BrandOrbit._cloudDeg, p: t / 0.5);
-    // 内圈：安全 → 同步（逆时针越过顶部，占周期后半），与外圈首尾相接
-    _comet(canvas,
-        ring: 0, from: _BrandOrbit._shieldDeg, to: _BrandOrbit._syncDeg, p: (t - 0.5) / 0.5);
+    canvas.translate(_BrandScene.origin.dx, _BrandScene.origin.dy);
+
+    _place(canvas, const Offset(-116, -4), -10, 0.00, _folder);
+    _place(canvas, const Offset(-66, -70), 8, 0.35, _picture);
+    _place(canvas, const Offset(114, -30), 9, 0.55, _document);
+    _place(canvas, const Offset(60, -84), 0, 0.80, _cloud);
+
+    // 小点缀
+    _place(canvas, const Offset(150, -70), 0, 0.20, (c) {
+      c.drawCircle(Offset.zero, 4, Paint()..color = AppColors.lime);
+    });
+    _place(canvas, const Offset(-150, 44), 0, 0.65, (c) {
+      final p = Paint()
+        ..color = _mid
+        ..strokeWidth = 2.6
+        ..strokeCap = StrokeCap.round;
+      c.drawLine(const Offset(-5, 0), const Offset(5, 0), p);
+      c.drawLine(const Offset(0, -5), const Offset(0, 5), p);
+    });
+    _place(canvas, const Offset(-22, -90), 0, 0.45, (c) {
+      c.drawCircle(
+        Offset.zero,
+        4,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.4
+          ..color = _mid,
+      );
+    });
   }
 
-  /// 光点从 [from] 滑到 [to]（方位角），[p] 为 0~1 的行程，区间外不画。
-  /// 起止都藏在节点背后，观感是「从一个节点出发、被另一个节点接收」。
-  void _comet(
-    Canvas canvas, {
-    required int ring,
-    required double from,
-    required double to,
-    required double p,
-  }) {
-    if (p <= 0 || p >= 1) return;
-    final radius = _BrandOrbit.radii[ring];
-    final dir = to > from ? 1.0 : -1.0;
-    final head = from + (to - from) * Curves.easeInOut.transform(p);
-    // 两端各 12% 行程淡入淡出
-    final env = (math.min(p, 1 - p) / 0.12).clamp(0.0, 1.0);
+  /// 在 [at]（相对 logo 中心）处以 [deg] 倾斜绘制一个元素；[phase] 错开各自的浮动节奏
+  void _place(Canvas canvas, Offset at, double deg, double phase,
+      void Function(Canvas) draw) {
+    final dy = 2.5 * math.sin((progress.value + phase) * 2 * math.pi);
+    canvas.save();
+    canvas.translate(at.dx, at.dy + dy);
+    canvas.rotate(deg * math.pi / 180);
+    draw(canvas);
+    canvas.restore();
+  }
 
-    // 拖尾：18° 弧长切成小段，越靠近头部越实
-    const tail = 18.0;
-    const steps = 12;
-    final rect = Rect.fromCircle(
-      center: const Offset(_BrandOrbit.extent, _BrandOrbit.extent),
-      radius: radius,
+  /// 白色卡片下方的一层极淡投影，只为在浅底上托出边缘（仍是扁平观感）
+  void _lift(Canvas canvas, RRect shape) {
+    canvas.drawRRect(
+      shape.shift(const Offset(0, 3)),
+      Paint()
+        ..color = _gradStart.withValues(alpha: 0.10)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
     );
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.8
-      ..strokeCap = StrokeCap.round;
-    for (var i = 0; i < steps; i++) {
-      final k = (i + 1) / steps; // 0→尾 1→头
-      final segEnd = head - dir * tail * (1 - k);
-      final segStart = segEnd - dir * tail / steps;
-      // 不画到起点节点之前
-      if ((segStart - from) * dir < 0) continue;
-      paint.color = AppColors.primary.withValues(alpha: 0.55 * k * k * env);
-      canvas.drawArc(
-        rect,
-        (segStart - 90) * math.pi / 180,
-        (segEnd - segStart) * math.pi / 180,
-        false,
-        paint,
-      );
-    }
-    canvas.drawCircle(
-      _BrandOrbit.pointOn(radius, head),
-      2.4,
-      Paint()..color = AppColors.primary.withValues(alpha: 0.85 * env),
+  }
+
+  /// 文件夹 64×50：后片带页签（深一档），前片略矮（浅一档）
+  void _folder(Canvas canvas) {
+    const w = 64.0, h = 50.0;
+    canvas.translate(-w / 2, -h / 2);
+    final back = Path()
+      ..addRRect(RRect.fromRectAndRadius(
+          const Rect.fromLTWH(0, 0, 30, 20), const Radius.circular(7)))
+      ..addRRect(RRect.fromRectAndRadius(
+          const Rect.fromLTWH(0, 8, w, h - 8), const Radius.circular(9)));
+    canvas.drawPath(back, Paint()..color = _mid);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+          const Rect.fromLTWH(0, 17, w, h - 17), const Radius.circular(9)),
+      Paint()..color = _light,
     );
+  }
+
+  /// 文档 44×56：白底、右上折角、三行文字条，右下角「已同步」对勾角标
+  void _document(Canvas canvas) {
+    const w = 44.0, h = 56.0, fold = 13.0;
+    canvas.translate(-w / 2, -h / 2);
+    final sheet = RRect.fromRectAndRadius(
+        const Rect.fromLTWH(0, 0, w, h), const Radius.circular(8));
+    _lift(canvas, sheet);
+    canvas.save();
+    canvas.clipRRect(sheet);
+    canvas.drawRect(const Rect.fromLTWH(0, 0, w, h), Paint()..color = Colors.white);
+    // 折角：右上角切出一个浅蓝三角
+    canvas.drawPath(
+      Path()
+        ..moveTo(w - fold, 0)
+        ..lineTo(w, 0)
+        ..lineTo(w, fold)
+        ..close(),
+      Paint()..color = _pale,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndCorners(
+        const Rect.fromLTWH(w - fold, 0, fold, fold),
+        bottomLeft: const Radius.circular(4),
+      ),
+      Paint()..color = _light,
+    );
+    canvas.restore();
+    // 文字条：首行用深一档充当标题
+    void bar(double y, double width, Color color) => canvas.drawRRect(
+          RRect.fromRectAndRadius(
+              Rect.fromLTWH(8, y, width, 4.5), const Radius.circular(2.25)),
+          Paint()..color = color,
+        );
+    bar(20, 18, _mid);
+    bar(30, 28, _pale);
+    bar(40, 22, _pale);
+
+    // 已同步角标：品牌蓝实心圆 + 白色对勾，白色描边把它从纸面上分离出来
+    const badge = Offset(w - 1, h - 2);
+    canvas.drawCircle(badge, 12.5, Paint()..color = Colors.white);
+    canvas.drawCircle(badge, 10, Paint()..color = AppColors.primary);
+    canvas.drawPath(
+      Path()
+        ..moveTo(badge.dx - 4.4, badge.dy + 0.4)
+        ..lineTo(badge.dx - 1.2, badge.dy + 3.4)
+        ..lineTo(badge.dx + 4.6, badge.dy - 3.2),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..color = Colors.white,
+    );
+  }
+
+  /// 图片卡 40×40：白底圆角，两座山 + 一颗柠绿色太阳
+  void _picture(Canvas canvas) {
+    const s = 40.0;
+    canvas.translate(-s / 2, -s / 2);
+    final card = RRect.fromRectAndRadius(
+        const Rect.fromLTWH(0, 0, s, s), const Radius.circular(10));
+    _lift(canvas, card);
+    canvas.save();
+    canvas.clipRRect(card);
+    canvas.drawRect(const Rect.fromLTWH(0, 0, s, s), Paint()..color = Colors.white);
+    canvas.drawCircle(const Offset(28, 12), 4.5, Paint()..color = AppColors.lime);
+    canvas.drawPath(
+      Path()
+        ..moveTo(-2, s)
+        ..lineTo(13, 17)
+        ..lineTo(28, s)
+        ..close(),
+      Paint()..color = _mid,
+    );
+    canvas.drawPath(
+      Path()
+        ..moveTo(14, s)
+        ..lineTo(28, 24)
+        ..lineTo(s + 2, s)
+        ..close(),
+      Paint()..color = _light,
+    );
+    canvas.restore();
+  }
+
+  /// 小云 40×24：圆角底座 + 两个圆顶，纯白色块
+  void _cloud(Canvas canvas) {
+    canvas.translate(-20, -12);
+    final p = Paint()..color = Colors.white.withValues(alpha: 0.9);
+    final path = Path()
+      ..addRRect(RRect.fromRectAndRadius(
+          const Rect.fromLTWH(0, 10, 40, 14), const Radius.circular(7)))
+      ..addOval(Rect.fromCircle(center: const Offset(15, 10), radius: 9.5))
+      ..addOval(Rect.fromCircle(center: const Offset(27, 12.5), radius: 7));
+    canvas.drawPath(path, p);
   }
 
   @override
-  bool shouldRepaint(_OrbitFlowPainter oldDelegate) =>
+  bool shouldRepaint(_BrandScenePainter oldDelegate) =>
       oldDelegate.progress != progress;
 }

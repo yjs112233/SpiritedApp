@@ -158,8 +158,6 @@ class _RegisterPageState extends State<RegisterPage> {
         children: [
           Positioned.fill(child: LoginBackdrop.buildBackground()),
           SafeArea(
-            // 顶部留白由 LoginBackdrop.buildTopBar 负责（轨道装饰需延伸进状态栏区域）
-            top: false,
             child: LayoutBuilder(
               builder: (ctx, constraints) => SingleChildScrollView(
                 child: ConstrainedBox(
