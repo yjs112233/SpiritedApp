@@ -1,7 +1,7 @@
 /// 云存储列表 / 首页（对应 MP pages/cloud/list/list）
 ///
 /// 结构：问候页头（刷新 / 添加）→ 总容量概览卡 → 云盘卡片列表。
-/// 卡片：图标/名称/SVIP 徽标/失效徽标/容量条；三点菜单（刷新容量/修改名称/
+/// 卡片：图标/名称/SVIP 徽标/失效徽标/容量数字（数字字体）+ 百分比胶囊 + 容量条；三点菜单（刷新容量/修改名称/
 /// 解除授权并删除）；缓存优先渲染 + 异步刷账户信息。
 library;
 
@@ -15,6 +15,7 @@ import '../../core/track.dart';
 import '../../theme.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/common.dart';
+import '../../widgets/tab_kit.dart';
 
 // ============ 首页专用设计令牌 ============
 
@@ -636,23 +637,18 @@ class _CloudListPageState extends State<CloudListPage>
                   children: [
                     Text(
                       usedParts.first,
-                      style: const TextStyle(
-                        fontSize: 36,
-                        height: 1.1,
-                        fontWeight: FontWeight.w800,
+                      style: AppText.num(
+                        42,
                         color: Colors.white,
-                        letterSpacing: -0.5,
+                        weight: FontWeight.w700,
+                        height: 1.05,
                       ),
                     ),
                     if (usedParts.length > 1) ...[
                       const SizedBox(width: 4),
                       Text(
                         usedParts[1],
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white,
-                        ),
+                        style: AppText.num(18, color: Colors.white),
                       ),
                     ],
                     if (hasTotal) ...[
@@ -662,9 +658,10 @@ class _CloudListPageState extends State<CloudListPage>
                           '/ ${Formatters.formatFileSize(total, 1)}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 14,
+                          style: AppText.num(
+                            15,
                             color: Colors.white.withValues(alpha: 0.75),
+                            weight: FontWeight.w500,
                           ),
                         ),
                       ),
@@ -789,30 +786,37 @@ class _CloudListPageState extends State<CloudListPage>
       barColors = const [Color(0xFF7FA6FF), AppColors.primary];
     }
 
+    // 容量有效（已取到账户且总容量已知）时才展示「已用 / 总量」数字与百分比
+    final hasCapacity = hasAccount && ((drive['totalBytes'] as num?) ?? 0) > 0;
+    // 无有效容量时的占位文案
     final String capacityText;
-    if (hasAccount && ((drive['totalBytes'] as num?) ?? 0) > 0) {
-      capacityText = '${drive['usedText']} / ${drive['totalText']}';
-    } else if (hasAccount) {
+    if (hasAccount) {
       // 有账户但容量未知（totalSpace 缺失/-1 无限）：只显示已知信息
       capacityText = '容量信息未知';
     } else {
       capacityText = accountLoading ? '容量获取中…' : '暂无容量信息';
     }
+    // "12.3 GB" → 数字大、单位小（与概览卡同一套数字排版）
+    final usedParts = (drive['usedText']?.toString() ?? '').split(' ');
+    final radius = BorderRadius.circular(_cardRadius);
 
     return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(_cardRadius),
-        boxShadow: _softShadow,
-      ),
+      decoration: BoxDecoration(borderRadius: radius, boxShadow: _softShadow),
       child: Material(
         color: AppColors.cardBg,
-        borderRadius: BorderRadius.circular(_cardRadius),
+        // 失效云盘：卡片加一圈淡红描边，在列表中一眼可辨
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: invalid
+              ? BorderSide(color: AppColors.danger.withValues(alpha: 0.28))
+              : BorderSide.none,
+        ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: () => _openFiles(drive),
           onLongPress: () => _deleteDriveConfirm(drive),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 8, 16),
+            padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -820,14 +824,14 @@ class _CloudListPageState extends State<CloudListPage>
                   children: [
                     // 图标底座
                     Container(
-                      width: 48,
-                      height: 48,
+                      width: 46,
+                      height: 46,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                         color: const Color(0xFFF3F6FC),
                         borderRadius: BorderRadius.circular(14),
                       ),
-                      child: DriveIcon(driveType: driveType, size: 30),
+                      child: DriveIcon(driveType: driveType, size: 28),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -843,6 +847,7 @@ class _CloudListPageState extends State<CloudListPage>
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
                                     fontSize: 16,
+                                    height: 1.3,
                                     fontWeight: FontWeight.w600,
                                     color: _ink,
                                   ),
@@ -863,88 +868,140 @@ class _CloudListPageState extends State<CloudListPage>
                             subtitle,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12, color: AppColors.textWeak),
+                            style: const TextStyle(
+                              fontSize: 12,
+                              height: 1.3,
+                              color: AppColors.textWeak,
+                            ),
                           ),
                         ],
                       ),
                     ),
-                    // 三点菜单
-                    IconButton(
-                      onPressed: () => _onDriveMenu(drive),
-                      tooltip: '更多操作',
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.more_horiz_rounded, size: 22, color: AppColors.textWeak),
+                    const SizedBox(width: 8),
+                    // 更多操作：与传输/同步卡片同款胶囊按钮
+                    Tooltip(
+                      message: '更多操作',
+                      child: TabActionButton(
+                        icon: Icons.more_horiz,
+                        color: AppColors.textSub,
+                        onTap: () => _onDriveMenu(drive),
+                      ),
                     ),
                   ],
                 ),
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                const SizedBox(height: 18),
+                // 容量行：已用（大号数字）/ 总量 …… 百分比胶囊
+                SizedBox(
+                  height: 24,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      const SizedBox(height: 14),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              capacityText,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 12, color: AppColors.textSub),
-                            ),
-                          ),
-                          if (accountLoading)
-                            const SizedBox(
-                              width: 11,
-                              height: 11,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 1.6,
-                                color: AppColors.primary,
-                              ),
-                            )
-                          else if (hasAccount)
-                            Text(
-                              '$percent%',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: usageColor,
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      _UsageBar(
-                        value: percent / 100,
-                        height: 6,
-                        trackColor: const Color(0xFFEEF1F7),
-                        colors: barColors,
-                      ),
-                      if (invalid) ...[
-                        const SizedBox(height: 12),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: AppColors.danger.withValues(alpha: 0.06),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Row(
-                            children: [
-                              Icon(Icons.error_outline_rounded, size: 14, color: AppColors.danger),
-                              SizedBox(width: 6),
-                              Expanded(
+                      Expanded(
+                        child: hasCapacity
+                            ? Row(
+                                crossAxisAlignment: CrossAxisAlignment.baseline,
+                                textBaseline: TextBaseline.alphabetic,
+                                children: [
+                                  Text(
+                                    usedParts.first,
+                                    style: AppText.num(
+                                      20,
+                                      color: _ink,
+                                      weight: FontWeight.w700,
+                                      height: 1.1,
+                                    ),
+                                  ),
+                                  if (usedParts.length > 1) ...[
+                                    const SizedBox(width: 3),
+                                    Text(usedParts[1], style: AppText.num(12, color: _ink)),
+                                  ],
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      '/ ${drive['totalText']}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppText.num(
+                                        13,
+                                        color: AppColors.textWeak,
+                                        weight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : Padding(
+                                padding: const EdgeInsets.only(bottom: 2),
                                 child: Text(
-                                  '授权已失效，请解除后重新添加',
-                                  style: TextStyle(fontSize: 12, color: AppColors.danger),
+                                  capacityText,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 12, color: AppColors.textWeak),
                                 ),
                               ),
-                            ],
+                      ),
+                      const SizedBox(width: 8),
+                      if (accountLoading)
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 4),
+                          child: SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 1.6,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                        )
+                      else if (hasCapacity)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: usageColor.withValues(alpha: 0.10),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            '$percent%',
+                            style: AppText.num(
+                              13,
+                              color: usageColor,
+                              weight: FontWeight.w700,
+                              height: 1.2,
+                            ),
                           ),
                         ),
-                      ],
                     ],
                   ),
                 ),
+                const SizedBox(height: 10),
+                _UsageBar(
+                  value: percent / 100,
+                  height: 6,
+                  trackColor: const Color(0xFFEEF1F7),
+                  colors: barColors,
+                ),
+                if (invalid) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: AppColors.dangerSoft,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(Icons.error_outline_rounded, size: 14, color: AppColors.danger),
+                        SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '授权已失效，请解除后重新添加',
+                            style: TextStyle(fontSize: 12, color: AppColors.danger),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -1354,7 +1411,7 @@ class _HomeSkeletonState extends State<_HomeSkeleton>
   Widget _card() {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(_cardRadius),
@@ -1364,7 +1421,7 @@ class _HomeSkeletonState extends State<_HomeSkeleton>
         children: [
           Row(
             children: [
-              _block(width: 48, height: 48, radius: 14),
+              _block(width: 46, height: 46, radius: 14),
               const SizedBox(width: 12),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1376,7 +1433,9 @@ class _HomeSkeletonState extends State<_HomeSkeleton>
               ),
             ],
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 22),
+          _block(width: 132, height: 16),
+          const SizedBox(height: 12),
           _block(height: 6, radius: 3),
         ],
       ),
