@@ -1,6 +1,6 @@
 /// 账户设置（对应 MP pages/mine/account，Web MineHome.vue + BindPhone/UpdatePassword）
 ///
-/// 昵称/手机号展示与修改（底部弹层）+ 修改密码 + 注销账户（需填原因）+ 退出登录。
+/// 昵称/手机号展示与修改（底部弹层）+ 修改密码 + 注销账号（需填原因）+ 退出登录。
 /// 换绑手机号只验证新号码短信码（对齐 Web/后端，无旧号验证、无图形验证码）；
 /// 修改密码仅旧密码方式（初始密码账户 isInitPwd 时隐藏旧密码框）。
 /// 退出/注销成功后清缓存返回，「我的」页刷新即切未登录视图。
@@ -14,6 +14,7 @@ import '../../api/user_api.dart';
 import '../../core/app_state.dart';
 import '../../core/http_client.dart';
 import '../../core/store.dart';
+import '../../core/track.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
 
@@ -94,7 +95,7 @@ class _AccountPageState extends State<AccountPage> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('注销账户', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+        title: const Text('注销账号', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -134,6 +135,7 @@ class _AccountPageState extends State<AccountPage> {
     try {
       await UserApi.delUser(reason);
       if (!mounted) return;
+      Track.event('账户-注销账户');
       Toast.show('感谢支持！Bye');
       Navigator.pop(context);
     } catch (_) {
@@ -257,7 +259,7 @@ class _AccountPageState extends State<AccountPage> {
                     ),
                   ),
                   const SizedBox(height: 24),
-                  // 注销账户
+                  // 注销账号
                   Container(
                     decoration: BoxDecoration(
                       color: Colors.white,
@@ -270,9 +272,11 @@ class _AccountPageState extends State<AccountPage> {
                         padding: EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                         child: Row(
                           children: [
+                            Icon(Icons.person_remove_outlined, size: 18, color: AppColors.textMain),
+                            SizedBox(width: 8),
                             Expanded(
-                              child: Text('注销账户',
-                                  style: TextStyle(fontSize: 15, color: AppColors.danger)),
+                              child: Text('注销账号',
+                                  style: TextStyle(fontSize: 15, color: AppColors.textMain)),
                             ),
                             Icon(Icons.chevron_right, size: 18, color: AppColors.textWeak),
                           ],
@@ -283,7 +287,7 @@ class _AccountPageState extends State<AccountPage> {
                 ],
               ),
             ),
-            // 退出登录固定屏幕底部
+            // 退出登录固定屏幕底部（居中带图标）
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
               child: Container(
@@ -295,10 +299,17 @@ class _AccountPageState extends State<AccountPage> {
                   borderRadius: BorderRadius.circular(12),
                   onTap: _handleLogout,
                   child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                    padding: EdgeInsets.symmetric(vertical: 14),
                     child: Center(
-                      child: Text('退出登录',
-                          style: TextStyle(fontSize: 15, color: AppColors.textMain)),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.logout_rounded, size: 18, color: AppColors.textSub),
+                          SizedBox(width: 6),
+                          Text('退出登录',
+                              style: TextStyle(fontSize: 15, color: AppColors.textMain)),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -509,6 +520,7 @@ class _PhoneSheetState extends State<_PhoneSheet> {
     try {
       await UserApi.resetPhone(phone, code, showLoading: false);
       if (!mounted) return;
+      Track.event('账户-绑定手机成功');
       Toast.show('手机号绑定成功');
       Navigator.of(context).pop(true);
     } catch (_) {
@@ -642,6 +654,7 @@ class _PasswordSheetState extends State<_PasswordSheet> {
         showLoading: false,
       );
       if (!mounted) return;
+      Track.event('账户-修改密码成功');
       Toast.show('密码修改成功');
       Navigator.of(context).pop(true);
     } catch (_) {

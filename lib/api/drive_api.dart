@@ -3,6 +3,7 @@ library;
 
 import 'dart:typed_data';
 
+import '../config.dart';
 import '../core/crypto_util.dart';
 import '../core/http_client.dart';
 import '../core/store.dart';
@@ -10,6 +11,28 @@ import '../core/store.dart';
 class DriveApi {
   DriveApi._();
   static final ApiClient _req = ApiClient.instance;
+
+  /// 海外盘类型（对齐 Web HttpRequest.js outType，取自后端 CloudEnum，
+  /// 注意不是图标文件名 google_drive）：命中则文件接口改走海外网关。
+  static const List<String> _outType = ['google'];
+
+  /// 按授权 id 选请求地址（对齐 Web addressOf）：从网盘列表缓存反查
+  /// driveType，命中海外盘返回 [AppConfig.outBaseUrl]，缓存未命中回落默认。
+  /// 仅用于「按 authId 的文件操作」；授权/管理/任务/搜索等仍走默认地址。
+  static String _addrOf(dynamic authId) {
+    final drives = Store.getDrives();
+    if (drives != null && authId != null) {
+      for (final d in drives) {
+        if (d is Map && d['id'].toString() == authId.toString()) {
+          final type = d['driveType']?.toString() ?? '';
+          return _outType.contains(type)
+              ? AppConfig.outBaseUrl
+              : AppConfig.baseUrl;
+        }
+      }
+    }
+    return AppConfig.baseUrl;
+  }
 
   // ==================== 云盘授权 ====================
 
@@ -98,7 +121,8 @@ class DriveApi {
 
   /// 获取云盘账户信息（容量/会员）
   static Future<Map<String, dynamic>?> getDriveAccount(dynamic authId) async {
-    final result = await _req.get('/drives/$authId/account');
+    final result =
+        await _req.get('/drives/$authId/account', baseUrl: _addrOf(authId));
     return result.data is Map<String, dynamic> ? result.data : null;
   }
 
@@ -116,13 +140,13 @@ class DriveApi {
         'num': num,
         'folderId': folderId,
         'uuid': CryptoUtil.generateUuid(),
-      }, showLoading: showLoading);
+      }, showLoading: showLoading, baseUrl: _addrOf(authId));
     }
     return _req.postForm('/drives/$authId/items/$folderId', {
       'isFirst': false,
       'num': num,
       'folderPath': folderPath,
-    }, showLoading: showLoading);
+    }, showLoading: showLoading, baseUrl: _addrOf(authId));
   }
 
   /// 获取文件夹列表（仅文件夹，创建任务时目录选择用）
@@ -130,7 +154,7 @@ class DriveApi {
     return _req.postForm('/drives/items/folders', {
       'authId': authId,
       'folderId': folderId,
-    });
+    }, baseUrl: _addrOf(authId));
   }
 
   // ==================== 全云搜索 ====================
@@ -213,25 +237,30 @@ class DriveApi {
 
   /// 创建文件夹
   static Future<ApiResult> mkdir(dynamic authId, String folderId, String name) {
-    return _req.postForm('/drives/mkdir', {'authId': authId, 'folderId': folderId, 'name': name});
+    return _req.postForm('/drives/mkdir', {'authId': authId, 'folderId': folderId, 'name': name},
+        baseUrl: _addrOf(authId));
   }
 
   /// 重命名
   static Future<ApiResult> rename(dynamic authId, dynamic itemId, String name) {
-    return _req.postForm('/drives/rename', {'authId': authId, 'itemId': itemId, 'name': name});
+    return _req.postForm('/drives/rename', {'authId': authId, 'itemId': itemId, 'name': name},
+        baseUrl: _addrOf(authId));
   }
 
   /// 删除
   static Future<ApiResult> delete(dynamic authId, dynamic itemId) {
-    return _req.postForm('/drives/delete', {'authId': authId, 'itemId': itemId});
+    return _req.postForm('/drives/delete', {'authId': authId, 'itemId': itemId},
+        baseUrl: _addrOf(authId));
   }
 
   /// 下载文件（二进制流）
+  /// 海外盘走海外网关直连（对齐 Web driveDownloadUrl：海外重试目标与首次
+  /// 相同，不做换址容灾）
   static Future<(Uint8List, String)> downloadItem(dynamic authId, dynamic itemId, dynamic parentId) {
     return _req.postFormBuffer('/drives/download', {
       'authId': authId,
       'itemId': itemId,
       'parentId': parentId,
-    });
+    }, baseUrl: _addrOf(authId));
   }
 }

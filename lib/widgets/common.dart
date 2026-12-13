@@ -1023,13 +1023,47 @@ Widget _dialogButtons(
   );
 }
 
+/// 关键词切分（与 Web ConfirmDialog.contentSegments 同逻辑）：
+/// 按逗号分隔的关键词逐个把文本切成片段，命中片段主题色加粗
+List<TextSpan> _highlightSpans(String content, String keysStr) {
+  final keys = keysStr.split(',').where((k) => k.isNotEmpty).toList();
+  var segments = <(String, bool)>[(content, false)];
+  for (final key in keys) {
+    final next = <(String, bool)>[];
+    for (final seg in segments) {
+      if (seg.$2 || !seg.$1.contains(key)) {
+        next.add(seg);
+        continue;
+      }
+      final parts = seg.$1.split(key);
+      for (var j = 0; j < parts.length; j++) {
+        if (parts[j].isNotEmpty) next.add((parts[j], false));
+        if (j < parts.length - 1) next.add((key, true));
+      }
+    }
+    segments = next;
+  }
+  return segments
+      .map((s) => TextSpan(
+            text: s.$1,
+            style: s.$2
+                ? const TextStyle(color: AppColors.primary, fontWeight: FontWeight.w600)
+                : null,
+          ))
+      .toList();
+}
+
 /// 确认弹窗（对应 wx.showModal）
+///
+/// [highlightKeys] 关键词高亮（可选，逗号分隔，对应 Web ConfirmDialog 的 keys）：
+/// 命中片段主题色加粗；不传时整体纯文本渲染（既有调用方行为不变）。
 Future<bool> showConfirm(
   BuildContext context, {
   required String title,
   String? content,
   String confirmText = '确定',
   bool danger = false,
+  String highlightKeys = '',
 }) async {
   final result = await showDialog<bool>(
     context: context,
@@ -1059,7 +1093,15 @@ Future<bool> showConfirm(
             ),
             if (content != null) ...[
               const SizedBox(height: 8),
-              Text(content, style: AppText.body),
+              if (highlightKeys.trim().isEmpty)
+                Text(content, style: AppText.body)
+              else
+                Text.rich(
+                  TextSpan(
+                    style: AppText.body,
+                    children: _highlightSpans(content, highlightKeys),
+                  ),
+                ),
             ],
             const SizedBox(height: 24),
             _dialogButtons(

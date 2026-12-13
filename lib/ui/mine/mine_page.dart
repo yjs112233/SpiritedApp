@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import '../../api/user_api.dart';
 import '../../core/http_client.dart';
 import '../../core/store.dart';
+import '../../core/track.dart';
 import '../../theme.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/tab_kit.dart';
@@ -184,16 +185,16 @@ class _MinePageState extends State<MinePage> with WidgetsBindingObserver {
         final info = _userInfo ?? <String, dynamic>{};
         final contact = (info['phone'] ?? info['account'] ?? 'App用户').toString();
         await UserApi.submitTicket(content, contact);
+        Track.event('反馈-提交工单');
       } else {
         await UserApi.saveMessage(content);
+        Track.event('反馈-提交意见反馈');
       }
       if (mounted) Toast.show('提交成功');
     } catch (e) {
       if (mounted) Toast.show(e is ApiException ? e.message : '提交失败');
     }
-  }
-
-  // ==================== 视图 ====================
+  }  // ==================== 视图 ====================
 
   @override
   Widget build(BuildContext context) {
@@ -311,7 +312,8 @@ class _MinePageState extends State<MinePage> with WidgetsBindingObserver {
                     radius: 28,
                     backgroundColor: Colors.white.withValues(alpha: 0.24),
                     backgroundImage: avatar,
-                    onBackgroundImageError: (_, __) {},
+                    // CircleAvatar 断言：backgroundImage 为空时不能带 onBackgroundImageError
+                    onBackgroundImageError: avatar == null ? null : (_, __) {},
                     child: avatar == null
                         ? const Icon(Icons.person, size: 32, color: Colors.white70)
                         : null,

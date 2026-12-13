@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 
 import '../../api/drive_api.dart';
 import '../../core/http_client.dart';
+import '../../core/track.dart';
 import '../../theme.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/common.dart';
@@ -114,6 +115,7 @@ class _CloudFilesPageState extends State<CloudFilesPage> {
     // 去重：已在路径链中则不处理
     final id = item['id']?.toString() ?? '';
     if (_routeList.any((r) => r['id'].toString() == id)) return;
+    Track.event('云管理-打开目录');
     setState(() {
       _folderId = item['id']?.toString() ?? 'myroot';
       _routeList.add({'id': item['id'], 'name': item['name']?.toString() ?? ''});

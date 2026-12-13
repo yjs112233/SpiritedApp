@@ -3,7 +3,7 @@
 /// 布局：整页淡蓝氛围渐变 + 顶部居中柔光；品牌区居中对称（无底座悬浮 logo → QianClouds 大字标
 /// → slogan），表单为白色大圆角悬浮卡片沉底。
 /// 品牌区背景为淡化的扁平几何插画：logo 两侧散落文件夹、文档（带已同步角标）、图片、云朵，
-/// 其间点缀阿里云盘 / 115 / 百度网盘 / 123 云盘的盘标（低透明度，若隐若现），见 [_BrandScene]。
+/// 低透明度、若隐若现，见 [_BrandScene]。
 /// 卡内顺序：模式标题/说明 → 输入框 → 协议 → 主按钮 → 其他登录方式（胶囊入口）。
 /// 输入框为浅灰填充无描边（聚焦主色描边），「获取验证码」内嵌在验证码输入框尾部。
 /// 空间不足时品牌区 FittedBox 先等比缩小（常规屏不出现滚动），仍放不下（如键盘弹起）才整页可滚动。
@@ -13,23 +13,26 @@
 ///   按序点对图中汉字即发码（通过后网关下发一次性 captchaToken）
 /// - 密码登录：连续失败达阈值后要求点选验证（reason=maxAuthenticatedFail），
 ///   表单内嵌「点击完成安全验证」触发块
-/// - 微信登录留桩（需微信开放平台 AppID + fluwx，待用户提供资质后接入）
+/// - 微信登录：fluwx 唤起微信授权拿一次性 code → 后端 /user/wechat/appLogin 换 token
+///   （AppID 在 config.dart wxAppId 配置，留空时入口提示未配置）
 library;
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:fluwx/fluwx.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/user_api.dart';
+import '../../config.dart';
 import '../../core/app_state.dart';
 import '../../core/events.dart';
 import '../../core/http_client.dart';
 import '../../core/store.dart';
 import '../../theme.dart';
 import '../../widgets/click_captcha_sheet.dart';
-import '../../widgets/common.dart';
 import '../shell.dart';
 
 enum _LoginMode { sms, password }
@@ -50,7 +53,7 @@ class LoginPage extends StatefulWidget {
   State<LoginPage> createState() => _LoginPageState();
 }
 
-class _LoginPageState extends State<LoginPage> {
+class _LoginPageState extends State<LoginPage> with WidgetsBindingObserver {
   _LoginMode _mode = _LoginMode.sms;
 
   final _phoneCtrl = TextEditingController();
@@ -73,10 +76,25 @@ class _LoginPageState extends State<LoginPage> {
     super.initState();
     // 清除可能残留的过期 token，确保每次都从登录页手动进入
     Store.clearToken();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  /// 从微信侧回到前台时的兜底：授权「取消」微信可能不回传回调（成功路径会带数据
+  /// 拉起 WXEntryActivity，取消经常没有），挂起的等待会让按钮静默禁用到 60s 超时。
+  /// 留 1.5s 缓冲（成功回调与 resume 同一条 intent 链、必先到达）后仍无回调则按取消结算
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    final pending = _wxAuthCompleter;
+    if (pending == null || pending.isCompleted) return;
+    Future.delayed(const Duration(milliseconds: 1500), () {
+      if (!pending.isCompleted) pending.complete(null);
+    });
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _phoneCtrl.dispose();
     _codeCtrl.dispose();
     _accountCtrl.dispose();
@@ -228,22 +246,88 @@ class _LoginPageState extends State<LoginPage> {
     setState(() => _captchaToken = captchaToken);
   }
 
-  // ============ 微信登录（留桩） ============
+  // ============ 微信登录（fluwx sendAuth → code → 后端换 token） ============
 
-  void _handleWxLogin() {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('提示'),
-        content: const Text('微信登录接入中（需微信开放平台资质），请先使用短信验证码或账号密码登录'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('知道了', style: TextStyle(color: AppColors.primary)),
+  bool _wxLoging = false;
+
+  /// 挂起中的微信授权等待（生命周期 resumed 兜底结算用，见 didChangeAppLifecycleState）
+  Completer<String?>? _wxAuthCompleter;
+
+  Future<void> _handleWxLogin() async {
+    // AppID 未配置（lib/config.dart wxAppId 留空）时直接提示
+    if (AppConfig.wxAppId.trim().isEmpty) {
+      Toast.show('微信登录暂未配置，请先使用短信验证码或账号密码登录');
+      return;
+    }
+    if (!_ensureAgreed()) return;
+    if (_wxLoging) return;
+    final fluwx = Fluwx();
+    if (!await fluwx.isWeChatInstalled) {
+      Toast.show('未检测到微信，请先安装微信或使用其他方式登录');
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _wxLoging = true);
+    try {
+      final code = await _sendWxAuth(fluwx);
+      if (!mounted) return;
+      if (code == null || code.isEmpty) {
+        Toast.show('已取消微信登录');
+        return;
+      }
+      await UserApi.wechatLogin(code);
+      // 微信新用户（首次登录且账户无手机号）→ 强制绑定后再进壳。
+      // isFirstLogin=后端按登录会话数==1 判定（本次即首登）；
+      // userInfo 拉取失败（网络抖动）时不拦截，交由下次登录再查
+      final info = await UserApi.getUserInfo();
+      final needBind = info != null &&
+          (info['phone'] == null || info['phone'].toString().trim().isEmpty) &&
+          info['isFirstLogin'] == true;
+      if (needBind) {
+        if (!mounted) return;
+        final bound = await Navigator.of(context).pushNamed('/wx/bind-phone');
+        if (bound != true) return; // 理论不可达（绑定页不可返回），防御性处理
+      }
+      await _loginDone();
+    } on ApiException catch (err) {
+      Toast.show(err.message);
+    } catch (_) {
+      Toast.show('微信登录失败，请重试');
+    } finally {
+      if (mounted) setState(() => _wxLoging = false);
+    }
+  }
+
+  /// 唤起微信授权，等待 WXEntryActivity 回传一次性 code；
+  /// 返回 null = 用户取消/超时（60s 兜底 + resumed 1.5s 兜底，防止停在微信侧导致按钮静默禁用）
+  Future<String?> _sendWxAuth(Fluwx fluwx) {
+    final completer = Completer<String?>();
+    _wxAuthCompleter = completer;
+    FluwxCancelable? sub;
+    void finish() {
+      sub?.cancel();
+      if (identical(_wxAuthCompleter, completer)) _wxAuthCompleter = null;
+    }
+    sub = fluwx.addSubscriber((resp) {
+      if (resp is WeChatAuthResponse && !completer.isCompleted) {
+        completer.complete(resp.errCode == 0 ? resp.code : null);
+        finish();
+      }
+    });
+    fluwx
+        .authBy(
+          which: NormalAuth(
+            scope: 'snsapi_userinfo',
+            state: 'qianclouds_login',
           ),
-        ],
-      ),
-    );
+        )
+        .then((ok) {
+      if (!ok && !completer.isCompleted) {
+        completer.completeError(ApiException('唤起微信失败'));
+        finish();
+      }
+    });
+    return completer.future.timeout(const Duration(minutes: 1), onTimeout: () => null);
   }
 
   // ============ 登录成功 ============
@@ -449,7 +533,7 @@ class _LoginPageState extends State<LoginPage> {
         const SizedBox(height: 12),
         _textField(
           controller: _passwordCtrl,
-          hint: '密码（至少 8 位）',
+          hint: '密码',
           icon: Icons.lock_outline_rounded,
           obscure: !_pwdVisible,
           suffix: IconButton(
@@ -474,24 +558,35 @@ class _LoginPageState extends State<LoginPage> {
           onTap: _confirmAccountLogin,
         ),
         const SizedBox(height: 14),
-        // 注册入口（与 Web 端密码登录视图一致）
-        Center(
-          child: GestureDetector(
-            onTap: () => Navigator.pushNamed(context, '/register'),
-            behavior: HitTestBehavior.opaque,
-            child: const Text.rich(
-              TextSpan(
-                text: '还没有账号？',
-                style: TextStyle(fontSize: 13, color: AppColors.textWeak),
-                children: [
-                  TextSpan(
-                    text: '立即注册',
-                    style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.w600),
-                  ),
-                ],
+        // 注册 / 找回密码入口（找回仅邮箱账号，对应 Web forgot 视图）
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            GestureDetector(
+              onTap: () => Navigator.pushNamed(context, '/register'),
+              behavior: HitTestBehavior.opaque,
+              child: const Text.rich(
+                TextSpan(
+                  text: '还没有账号？',
+                  style: TextStyle(fontSize: 13, color: AppColors.textWeak),
+                  children: [
+                    TextSpan(
+                      text: '立即注册',
+                      style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
+            GestureDetector(
+              onTap: () => Navigator.pushNamed(context, '/forgot-password'),
+              behavior: HitTestBehavior.opaque,
+              child: const Text(
+                '忘记密码？',
+                style: TextStyle(fontSize: 13, color: AppColors.primary, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
         ),
       ],
     );
@@ -661,7 +756,7 @@ class _LoginPageState extends State<LoginPage> {
           child: const Padding(
             padding: EdgeInsets.symmetric(vertical: 8),
             child: Text(
-              '《用户协议》',
+              '《用户隐私协议与使用条款》',
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
@@ -883,7 +978,9 @@ class LoginBackdrop {
     // 内容自然高度，页面内容略超一屏时由 FittedBox 等比缩小品牌区，而不是整页出现滚动。
     // 实际布局时 Expanded 给的紧约束优先，品牌区仍会撑满剩余空间。
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxHeight: 96),
+      // 高度帽：品牌区最多占多高（Expanded 空间富余时按此渲染，不足时 FittedBox 再等比缩小）。
+      // 原 96 会把整块（logo+字标+slogan，自然高度约 220）压到 0.44 倍，logo 显得过小、留白过多
+      constraints: BoxConstraints(maxHeight: compact ? 122 : 170),
       child: Align(
         alignment: const Alignment(0, -0.1),
         child: FittedBox(
@@ -988,8 +1085,6 @@ class LoginBackdrop {
 /// 构成（logo 左右各一组，大小错落）：
 /// - 左：文件夹（双层蓝色块）+ 左上一张图片卡（白底，山形与一颗柠绿色太阳）
 /// - 右：文档（白底折角 + 三行文字条），右下角挂「已同步」对勾角标；右上一朵白色小云
-/// - 四枚盘标：阿里云盘（左）、115（上）、百度网盘（右上）、123 云盘（右下），
-///   原色小图标压到 [_logoOpacity] 透明度，只作「支持哪些网盘」的暗示
 /// - 一颗柠绿圆点提亮
 ///
 /// 整层是 logo 的陪衬：插画色块整体降到 [_artOpacity] 透明度、尺寸收到 [_artScale]，
@@ -1006,21 +1101,11 @@ class _BrandScene extends StatefulWidget {
 
   /// 插画色块：整体透明度与单件缩放
   static const double _artOpacity = 0.58;
-  static const double _artScale = 0.8;
-
-  /// 盘标透明度
-  static const double _logoOpacity = 0.36;
+  // 仅作用于插画元素（文件夹/图片/文档/云/绿点）
+  static const double _artScale = 0.6;
 
   /// 浮动幅度（px）
   static const double _floatAmp = 2.5;
-
-  /// 盘标：(素材名, 相对 logo 中心的位置, 边长, 浮动相位)
-  static const List<(String, Offset, double, double)> _logos = [
-    ('alicloud', Offset(-146, -46), 18, 0.15),
-    ('drive115', Offset(-14, -92), 17, 0.45),
-    ('baidu', Offset(150, -70), 19, 0.70),
-    ('drive123', Offset(146, 28), 18, 0.90),
-  ];
 
   /// 元素在动画进度 [t]、相位 [phase] 下的纵向浮动偏移
   static double floatDy(double t, double phase) =>
@@ -1064,33 +1149,9 @@ class _BrandSceneState extends State<_BrandScene>
       child: RepaintBoundary(
         child: SizedBox.fromSize(
           size: _BrandScene.canvas,
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Positioned.fill(
-                child: Opacity(
-                  opacity: _BrandScene._artOpacity,
-                  child: CustomPaint(painter: _BrandScenePainter(_controller)),
-                ),
-              ),
-              for (final (type, at, size, phase) in _BrandScene._logos)
-                Positioned(
-                  left: _BrandScene.origin.dx + at.dx - size / 2,
-                  top: _BrandScene.origin.dy + at.dy - size / 2,
-                  child: AnimatedBuilder(
-                    animation: _controller,
-                    builder: (_, child) => Transform.translate(
-                      offset: Offset(
-                          0, _BrandScene.floatDy(_controller.value, phase)),
-                      child: child,
-                    ),
-                    child: Opacity(
-                      opacity: _BrandScene._logoOpacity,
-                      child: DriveIcon(driveType: type, size: size),
-                    ),
-                  ),
-                ),
-            ],
+          child: Opacity(
+            opacity: _BrandScene._artOpacity,
+            child: CustomPaint(painter: _BrandScenePainter(_controller)),
           ),
         ),
       ),

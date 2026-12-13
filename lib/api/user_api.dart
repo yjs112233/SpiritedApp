@@ -2,6 +2,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'dart:ui';
 
 import '../core/crypto_util.dart';
@@ -12,6 +13,10 @@ import '../utils/formatters.dart';
 class UserApi {
   UserApi._();
   static final ApiClient _req = ApiClient.instance;
+
+  /// 登录会话设备类型（写入后端 login_session.device，按操作系统细分，
+  /// 区别于 Web 端的 pc/mobile）。网关 header 的 device: mobile 与此无关，保持不动。
+  static String get _deviceType => Platform.isAndroid ? 'Android' : 'iOS';
 
   /// ==================== 点选文字验证码（AJ-Captcha clickWord） ====================
   ///
@@ -72,7 +77,7 @@ class UserApi {
       'verifyCode': code,
       'password': password,
       'timezone': Formatters.getTimezone(),
-      'device': 'mobile',
+      'device': _deviceType,
     };
     if (inviteCode.isNotEmpty) {
       data['inviteCode'] = inviteCode;
@@ -91,7 +96,7 @@ class UserApi {
       'code': code,
       'rememberMe': true,
       'timezone': Formatters.getTimezone(),
-      'device': 'mobile',
+      'device': _deviceType,
     });
     if (result.data is String && (result.data as String).isNotEmpty) {
       Store.saveToken(result.data as String);
@@ -108,7 +113,7 @@ class UserApi {
       'password': password,
       'rememberMe': true,
       'timezone': Formatters.getTimezone(),
-      'device': 'mobile',
+      'device': _deviceType,
     };
     if (captchaToken.isNotEmpty) {
       data['captchaToken'] = captchaToken;
@@ -205,9 +210,55 @@ class UserApi {
     });
   }
 
-  /// ==================== 微信登录（留桩，待微信开放平台 AppID） ====================
+  /// ==================== 找回密码（仅邮箱，对应 Web login.js forgot 视图） ====================
+  ///
+  /// 后端 /user/password/* 三端点契约：
+  /// - forgot_send / forgot_verify 入参名 account（语义=库里 email 字段），
+  ///   reset 入参名 email（同 account 语义）；verifiedKey UUID 5 分钟有效
+  /// - 账号不存在时 send 静默 ok（防枚举），前端统一模糊提示
+  /// - Web 端此流程无人机验证参数，App 保持一致；邮箱验证码为 4 位
+  /// - 键顺序与 Web 完全一致（X-IDE 以插入序拼接参数值）
+
+  /// 发送找回密码邮箱验证码（账号不存在也静默成功，防枚举）
+  static Future<ApiResult> forgotSendCode(String email) {
+    return _req.postForm('/user/password/forgot_send', {
+      'account': email,
+    }, showLoading: false);
+  }
+
+  /// 校验验证码换取 verifiedKey（data 为 UUID，5 分钟有效）
+  static Future<ApiResult> forgotVerify(String email, String code) {
+    return _req.postForm('/user/password/forgot_verify', {
+      'account': email,
+      'code': code,
+    });
+  }
+
+  /// 用 verifiedKey 重置密码（明文提交，与 Web 一致）
+  static Future<ApiResult> forgotReset(
+      String email, String password, String verifiedKey) {
+    return _req.postForm('/user/password/reset', {
+      'email': email,
+      'password': password,
+      'verifiedKey': verifiedKey,
+    });
+  }
+
+  /// ==================== 微信登录 ====================
   ///
   /// 小程序端走 /user/wechat/miniappLogin（code 由 wx.login 获取）。
-  /// App 端微信登录需：微信开放平台账号 + 移动应用审核通过 + fluwx SDK 唤起授权，
-  /// 拿到 code 后调用后端专用接口换取 token。待用户提供开放平台信息后接入。
+  /// App 端：fluwx sendAuth 授权回调拿一次性 code → 本接口换 7 天长效 token
+  /// （后端用开放平台「移动应用」凭证调 sns/oauth2/access_token，以 unionid 对户）。
+  /// 参数 Map 键序（code→timezone→device）定死勿改：X-IDE 签名依赖插入顺序。
+  static Future<ApiResult> wechatLogin(String code) async {
+    final result = await _req.postForm('/user/wechat/appLogin', {
+      'code': code,
+      'timezone': Formatters.getTimezone(),
+      'device': _deviceType,
+    });
+    if (result.data is String && (result.data as String).isNotEmpty) {
+      Store.saveToken(result.data as String);
+    }
+    return result;
+  }
 }

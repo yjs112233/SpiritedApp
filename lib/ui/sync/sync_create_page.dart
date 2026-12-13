@@ -1,7 +1,7 @@
 /// 创建同步任务（对应 MP pages/sync/create/create）
 ///
 /// Step1 选源（整盘 或 浏览单选文件夹，目录对目录）→ Step2 选目标
-/// （整盘 / 浏览单选文件夹，百度目标限定 /apps/QianClouds）→ Step3
+/// （整盘 / 浏览单选文件夹，百度目标限定 /apps/qc）→ Step3
 /// 命名+立即执行+定时计划（最多 2 个）。冲突策略固定 skip（对齐 Web 隐藏设置）。
 library;
 
@@ -12,6 +12,7 @@ import '../../api/transfer_api.dart';
 import '../../core/events.dart';
 import '../../core/http_client.dart';
 import '../../core/store.dart';
+import '../../core/track.dart';
 import '../../theme.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/common.dart';
@@ -117,6 +118,12 @@ class _SyncCreatePageState extends State<SyncCreatePage> {
   }
 
   // ==================== Step1: 源 ====================
+
+  /// 按云盘 id 反查 driveType（埋点用）
+  String _driveTypeOf(String id) {
+    final hit = _drives.where((d) => d['id'].toString() == id).toList();
+    return hit.isEmpty ? '' : hit[0]['driveType']?.toString() ?? '';
+  }
 
   void _selectSourceEntireDrive(Map<String, dynamic> drive) {
     setState(() => _sourceRadioDriveId = drive['id'].toString());
@@ -233,7 +240,7 @@ class _SyncCreatePageState extends State<SyncCreatePage> {
         .where((d) => d['id'].toString() == _destRadioDriveId)
         .toList();
     if (drive.isEmpty) return;
-    // 百度网盘目标限定 /apps/QianClouds 子树，整个云存储（根）不可作为目标
+    // 百度网盘目标限定 /apps/qc 子树，整个云存储（根）不可作为目标
     if (drive[0]['driveType'] == 'baidu') {
       _showBaiduRootTip();
       return;
@@ -293,13 +300,12 @@ class _SyncCreatePageState extends State<SyncCreatePage> {
     }
   }
 
-  /// 百度目标允许的路径前缀（与传输创建 / Web baiduPath 口径一致）
-  bool _isBaiduDestPath(String path) =>
-      path.startsWith('/apps/QianClouds') || path.startsWith('/apps/小迈千云');
+  /// 百度目标允许的路径前缀（与传输创建 / Web baiduPath 口径一致：仅 /apps/qc，旧目录由服务端 listFolder 自动改名收敛）
+  bool _isBaiduDestPath(String path) => path.startsWith('/apps/qc');
 
   /// 百度作为目标的自动导航（与传输创建一致）：
   /// - 根目录列表 → 自动进入「我的应用数据」（根目录不可停留，含面包屑点回根目录的场景）
-  /// - /apps 层列表 → 自动选中 pathDisplay == /apps/QianClouds 的指定文件夹
+  /// - /apps 层列表 → 自动选中 pathDisplay == /apps/qc 的指定文件夹
   void _baiduDestAutoNav(List<Map<String, dynamic>> items) {
     if (items.isEmpty) return;
     if (_destFolderId == 'myroot') {
@@ -311,7 +317,7 @@ class _SyncCreatePageState extends State<SyncCreatePage> {
     }
     final firstPath = items[0]['pathDisplay']?.toString() ?? '';
     if (firstPath.startsWith('/apps/')) {
-      final target = items.where((it) => it['pathDisplay'] == '/apps/QianClouds').toList();
+      final target = items.where((it) => it['pathDisplay'] == '/apps/qc').toList();
       if (target.isNotEmpty) {
         _selectDestFolder(target[0]);
       }
@@ -322,7 +328,7 @@ class _SyncCreatePageState extends State<SyncCreatePage> {
     final path = item['pathDisplay']?.toString() ?? '';
     // 百度目标：非指定文件夹不可选（与传输创建一致）
     if (_destDriveType == 'baidu' && !_isBaiduDestPath(path)) {
-      Toast.show('只能选择" /我的应用数据/QianClouds "文件夹及子项');
+      Toast.show('只能选择" /我的应用数据/qc "文件夹及子项');
       return;
     }
     setState(() {
@@ -374,7 +380,7 @@ class _SyncCreatePageState extends State<SyncCreatePage> {
       builder: (ctx) => AlertDialog(
         title: const Text('提示', style: TextStyle(fontSize: 16)),
         content: const Text(
-          '百度网盘作为目标时，只能选择「/我的应用数据/QianClouds」文件夹及子项',
+          '百度网盘作为目标时，只能选择「/我的应用数据/qc」文件夹及子项',
           style: TextStyle(fontSize: 14, color: AppColors.textSub),
         ),
         actions: [
@@ -468,10 +474,12 @@ class _SyncCreatePageState extends State<SyncCreatePage> {
   }
 
   Future<void> _doCreate() async {
+    Track.event('云同步-创建任务');
     // VIP 专属功能（与 Web BuildSync startSync 一致）
     final mainGift = Store.getUserInfo()?['mainGift'];
     final isVip = mainGift is Map && mainGift['isVip'] == true;
     if (!isVip) {
+      Track.event('付费墙-同步VIP限制');
       final upgrade = await showConfirm(
         context,
         title: '付费功能限制',
@@ -563,6 +571,10 @@ class _SyncCreatePageState extends State<SyncCreatePage> {
       );
 
       LoadingManager.hide();
+      Track.event('创建同步成功', {
+        'source': _driveTypeOf(_sourceDriveId),
+        'dest': _driveTypeOf(_destDriveId),
+      });
       Toast.show('创建成功');
       // 清空同步列表缓存，并跳回同步任务 Tab
       Store.clearSyncList();
@@ -573,6 +585,7 @@ class _SyncCreatePageState extends State<SyncCreatePage> {
       UiEvents.switchTab(2);
     } catch (e) {
       LoadingManager.hide();
+      Track.event('创建同步失败');
       Toast.show(e is ApiException ? e.message : '创建失败');
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -580,48 +593,14 @@ class _SyncCreatePageState extends State<SyncCreatePage> {
   }
 
   void _goBack() {
-    // 源浏览：子目录时返回=回上一层（与云存储文件管理器口径一致），
-    // 根目录才退回云盘列表
-    if (_step == 1 && _sourceSelected) {
-      if (_routeList.length > 1) {
-        _openSourceRoute(_routeList[_routeList.length - 2]);
-        return;
-      }
-      setState(() {
-        _sourceSelected = false;
-        _sourceFolderId = '';
-        _sourceFolderName = '';
-        _items = [];
-      });
-      return;
-    }
-    // 目标浏览：同上
-    if (_step == 2 && _destSelected) {
-      if (_destRouteList.length > 1) {
-        _openDestRoute(_destRouteList[_destRouteList.length - 2]);
-        return;
-      }
-      setState(() {
-        _destSelected = false;
-        _destSelectedFolderId = '';
-        _destSelectedFolderName = '';
-        _destItems = [];
-      });
-      return;
-    }
-    // 从目标返回：已确认整盘源时回到 Step1 重新选源
-    if (_step == 2 && _sourceEntire) {
-      setState(() {
-        _step = 1;
-        _sourceRadioDriveId = '';
-      });
-      return;
-    }
+    // 顶部返回=退回上一步（第 1 步再返回即退出创建页，回到同步模块列表）。
+    // 目录层级的回退交给顶部面包屑（节点可点），避免在多级目录下返回键被
+    // 目录回退拦截、甚至被百度目标自动导航反复拉回，导致无法返回模块页面。
     if (_step > 1) {
-      setState(() => _step = _step - 1);
-    } else {
-      Navigator.pop(context);
+      setState(() => _step -= 1);
+      return;
     }
+    Navigator.pop(context);
   }
 
   // ==================== 视图 ====================
@@ -733,7 +712,7 @@ class _SyncCreatePageState extends State<SyncCreatePage> {
               return AppCard(
                 // 行点击默认触发选中（radio）；百度目标整盘不可选，点击行给提示
                 onTap: () => baiduDest
-                    ? Toast.show('百度云盘只能选择" /我的应用数据/QianClouds "文件夹及子项')
+                    ? Toast.show('百度云盘只能选择" /我的应用数据/qc "文件夹及子项')
                     : (isDest ? _selectDestEntireDrive(drive) : _selectSourceEntireDrive(drive)),
                 child: Row(
                   children: [
@@ -1061,7 +1040,7 @@ class _SyncCreatePageState extends State<SyncCreatePage> {
                   child: Row(
                     children: [
                       const Expanded(
-                        child: Text('立即执行', style: TextStyle(fontSize: 14, color: AppColors.textMain)),
+                        child: Text('立即执行一次', style: TextStyle(fontSize: 14, color: AppColors.textMain)),
                       ),
                       Icon(
                         _executeNow ? Icons.check_box : Icons.check_box_outline_blank,

@@ -11,6 +11,7 @@ import '../../api/drive_api.dart';
 import '../../core/events.dart';
 import '../../core/http_client.dart';
 import '../../core/store.dart';
+import '../../core/track.dart';
 import '../../theme.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/common.dart';
@@ -267,6 +268,12 @@ class _CloudListPageState extends State<CloudListPage>
   void _openSearch() => Navigator.pushNamed(context, '/cloud/search');
 
   void _openFiles(Map<String, dynamic> drive) {
+    // 授权已失效的云盘不进入文件管理器，直接提示（与卡片「已失效」徽标同源）
+    if (drive['invalid'] == true) {
+      Toast.show('云盘授权已过期，请解除后重新添加');
+      return;
+    }
+    Track.event('云盘列表-打开云盘', {'type': drive['driveType']});
     Navigator.pushNamed(context, '/cloud/files', arguments: {
       'authId': drive['id'],
       'name': drive['name'],
@@ -316,6 +323,7 @@ class _CloudListPageState extends State<CloudListPage>
     try {
       await DriveApi.renameDrive(drive['id'], name);
       if (!mounted) return;
+      Track.event('云盘列表-云盘备注修改', {'type': drive['driveType']});
       final idx = _drives.indexWhere((d) => d['id'] == drive['id']);
       if (idx != -1) setState(() => _drives[idx]['name'] = name);
       // 同步列表缓存（name 渲染自 driveUsername）
@@ -344,6 +352,7 @@ class _CloudListPageState extends State<CloudListPage>
     try {
       await DriveApi.deleteDrive(drive['id']);
       Store.removeDrive(drive['id']);
+      Track.event('云盘列表-删除云盘', {'type': drive['driveType']});
       Toast.show('已删除');
       _loadDrives();
     } catch (_) {

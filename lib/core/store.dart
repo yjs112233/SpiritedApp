@@ -20,6 +20,7 @@ class Store {
   static const String syncListKey = 'cache_sync_list';
   static const String tokenExpiredKey = 'tokenExpired';
   static const String ignoredUpdateKey = 'ignored_update_version';
+  static const String trackAidKey = 'qc_track_aid';
 
   static SharedPreferences? _prefs;
 
@@ -51,6 +52,13 @@ class Store {
 
   static void setIgnoredUpdateVersion(int versionCode) =>
       _p.setInt(ignoredUpdateKey, versionCode);
+
+  // ===================== 埋点 =====================
+
+  /// 匿名设备ID（埋点归因，对应 Web localStorage qc_track_aid；App 独立生成）
+  static String? getTrackAnonId() => _p.getString(trackAidKey);
+
+  static void saveTrackAnonId(String v) => _p.setString(trackAidKey, v);
 
   // ===================== 用户信息 =====================
 

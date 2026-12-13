@@ -30,7 +30,7 @@ class _OauthPageState extends State<OauthPage> {
   String _url = '';
   String _driveName = '';
   WebViewController? _controller;
-  bool _pageLoading = true;
+  bool _pageLoading = false;
 
   /// 已命中结果页（防 302/刷新重复触发）
   bool _finished = false;
@@ -60,14 +60,27 @@ class _OauthPageState extends State<OauthPage> {
         ..setJavaScriptMode(JavaScriptMode.unrestricted)
         ..setNavigationDelegate(
           NavigationDelegate(
-            onPageFinished: (_) {
-              if (mounted) setState(() => _pageLoading = false);
+            // 只在「真正在授权」时才弹处理中浮层：判断跳转 URL 是否已进入
+            // OAuth 回调链（后端 /drives/auth/callback 或结果页）。登录、输入
+            // 账号密码、手机验证码等前置步骤都是第三方域名且不带这些特征，
+            // 不会误弹（初始授权链接里的 redirect_uri 已被 URL 编码为
+            // %2Fdrives%2Fauth%2Fcallback，且是 response_type=code，均不命中）。
+            onPageStarted: (url) {
+              _setLoading(_isAuthProcessingUrl(url));
             },
-            onWebResourceError: (_) {
-              if (mounted) setState(() => _pageLoading = false);
+            onPageFinished: (_) {
+              // 结果页需要露脸（成功/失败图示），其余页面加载完也收起
+              _setLoading(false);
+            },
+            onWebResourceError: (error) {
+              // 仅主框架加载失败才收起，避免回调等待期间某个子资源 404 误关
+              if (error.isForMainFrame ?? true) _setLoading(false);
             },
             onNavigationRequest: (request) {
               _maybeFinishOnResultPage(request.url);
+              if (!_finished && _isAuthProcessingUrl(request.url)) {
+                _setLoading(true);
+              }
               return NavigationDecision.navigate;
             },
           ),
@@ -93,6 +106,56 @@ class _OauthPageState extends State<OauthPage> {
     return WebViewWidget.fromPlatformCreationParams(params: params);
   }
 
+  /// 屏幕正中的授权进度浮层（Hybrid composition 会把绘制在平台视图上方的
+  /// Flutter 内容放进独立 overlay 图层，可正常盖在 WebView 上）。
+  /// 用轻遮罩 + 白色浮卡突出「处理中」，IgnorePointer 保证不会吞掉触摸。
+  Widget _buildLoadingOverlay() {
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: ColoredBox(
+          color: Colors.black.withValues(alpha: 0.10),
+          child: Center(
+            child: Container(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 34, vertical: 28),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.14),
+                    blurRadius: 26,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
+              ),
+              child: const Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: 42,
+                    height: 42,
+                    child: CircularProgressIndicator(
+                        strokeWidth: 3, color: AppColors.primary),
+                  ),
+                  SizedBox(height: 18),
+                  Text(
+                    '授权处理中…',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF333333),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   /// 命中后端回调 302 的结果页（成功 /mpAuthSuccess|/driveSuccess，失败带 ?400）
   /// 即认为授权流程已结束（服务端已落库），自动回云存储并刷新
   void _maybeFinishOnResultPage(String url) {
@@ -111,6 +174,20 @@ class _OauthPageState extends State<OauthPage> {
   void _copyLink() {
     Clipboard.setData(ClipboardData(text: _url));
     Toast.show('已复制授权链接');
+  }
+
+  /// 是否为「授权进行中」的跳转：已进入后端回调链或结果页。
+  /// 第三方登录 / 账号密码 / 验证码等前置页面都在第三方域名、且不带这些特征，
+  /// 因此只会在用户点击「授权并同意」触发回调跳转后才弹处理中浮层。
+  bool _isAuthProcessingUrl(String url) {
+    return url.contains('/drives/auth/callback') ||
+        url.contains('mpAuthSuccess') ||
+        url.contains('driveSuccess');
+  }
+
+  void _setLoading(bool value) {
+    if (!mounted || _pageLoading == value) return;
+    setState(() => _pageLoading = value);
   }
 
   /// 授权完成：清缓存标记 + 广播刷新，一路退回云存储列表（跨过添加云盘页）
@@ -142,11 +219,7 @@ class _OauthPageState extends State<OauthPage> {
           // 在 release 模式异常曾致灰屏（flutter/flutter#113108）
           if (_controller != null)
             Positioned.fill(child: _buildWebView(_controller!)),
-          if (_pageLoading && _controller != null)
-            const Positioned.fill(
-              child: Center(
-                  child: CircularProgressIndicator(color: AppColors.primary)),
-            ),
+          if (_pageLoading && _controller != null) _buildLoadingOverlay(),
         ],
       ),
     );

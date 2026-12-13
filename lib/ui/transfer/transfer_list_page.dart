@@ -16,6 +16,7 @@ import '../../api/transfer_api.dart';
 import '../../core/events.dart';
 import '../../core/http_client.dart';
 import '../../core/store.dart';
+import '../../core/track.dart';
 import '../../theme.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/common.dart';
@@ -511,6 +512,7 @@ class _TransferListPageState extends State<TransferListPage>
   }
 
   void _goDetail(Map<String, dynamic> task) {
+    Track.event('任务-查看传输详情');
     Navigator.pushNamed(context, '/transfer/detail', arguments: {
       'id': task['id'],
       'task': task,
@@ -572,6 +574,7 @@ class _TransferListPageState extends State<TransferListPage>
     if (!ok) return;
     try {
       await TransferApi.stopTransfer(task['sessionId']);
+      Track.event('任务-停止传输');
       Toast.show('已停止');
       _flushTask(task['id']);
     } catch (e) {
@@ -601,6 +604,7 @@ class _TransferListPageState extends State<TransferListPage>
     try {
       await TransferApi.executeTransfer(task['id'], task['sessionId'], true);
       LoadingManager.hide();
+      Track.event('任务-续传传输');
       Toast.show('已开始续传');
       _flushTask(task['id']);
     } catch (e) {
@@ -617,6 +621,7 @@ class _TransferListPageState extends State<TransferListPage>
     }
     try {
       await TransferApi.executeTransfer(task['id'], task['sessionId'], false);
+      Track.event('任务-重启传输');
       Toast.show('已开始执行');
       _flushTask(task['id']);
     } catch (e) {
@@ -635,6 +640,7 @@ class _TransferListPageState extends State<TransferListPage>
     if (!ok) return;
     try {
       await TransferApi.deleteTransfer(task['id']);
+      Track.event('任务-删除传输');
       Toast.show('已删除');
       Store.removeTransfer(task['id']);
       setState(() {
@@ -696,7 +702,10 @@ class _TransferListPageState extends State<TransferListPage>
                     TabRoundButton(
                       tooltip: '刷新',
                       icon: Icons.refresh_rounded,
-                      onTap: () => _loadList(force: true),
+                      onTap: () {
+                        Track.event('任务-刷新列表', {'tab': 'transfer'});
+                        _loadList(force: true);
+                      },
                     ),
                     TabRoundButton(
                       tooltip: '新建传输任务',
@@ -1326,11 +1335,16 @@ class _TransferListPageState extends State<TransferListPage>
           Flexible(
             child: _buildPathSide(task['sourceDriveType'], task['sourcePath'], onTint: onTint),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            child: isRunning
-                ? const FlowArrow(size: 26)
-                : const Icon(Icons.arrow_forward, size: 16, color: AppColors.border),
+          // 中间向右箭头独立可点：点击进入「任务详情」
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _goDetail(task),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              child: isRunning
+                  ? const FlowArrow(size: 26)
+                  : const Icon(Icons.arrow_forward, size: 16, color: AppColors.border),
+            ),
           ),
           Flexible(
             child: _buildPathSide(task['destDriveType'], task['destPath'], onTint: onTint),
@@ -1355,7 +1369,12 @@ class _TransferListPageState extends State<TransferListPage>
       ),
       child: Row(
         children: [
-          DriveIcon(driveType: driveType ?? '', size: 15),
+          // 文件夹到文件夹（盘标 driveType 为空）时，沿用云存储文件管理器的文件夹图标；
+          // 其余有明确 driveType 的任务仍显示对应云盘 logo
+          if ((driveType ?? '').isEmpty)
+            const FileTypeBadge(type: 'folder', size: 15)
+          else
+            DriveIcon(driveType: driveType, size: 15),
           const SizedBox(width: 4),
           Expanded(
             child: Text(

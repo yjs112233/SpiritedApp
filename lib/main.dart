@@ -1,12 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:fluwx/fluwx.dart';
 import 'package:provider/provider.dart';
 
+import 'config.dart';
 import 'core/app_state.dart';
 import 'core/http_client.dart';
 import 'core/store.dart';
+import 'core/track.dart';
 import 'ui/shell.dart';
 import 'ui/login/login_page.dart';
 import 'ui/login/register_page.dart';
+import 'ui/login/forgot_password_page.dart';
+import 'ui/login/wx_bind_phone_page.dart';
 import 'ui/cloud/cloud_add_page.dart';
 import 'ui/cloud/cloud_files_page.dart';
 import 'ui/cloud/cloud_search_page.dart';
@@ -37,6 +42,19 @@ class AppBootstrap extends StatefulWidget {
 class _AppBootstrapState extends State<AppBootstrap> {
   final Future<bool> _init = () async {
     await Store.init();
+    Track.init(); // 埋点：会话/心跳/生命周期/登录识别
+    // 微信 SDK 注册（AppID 留空时跳过，微信登录入口会提示未配置）
+    if (AppConfig.wxAppId.trim().isNotEmpty) {
+      try {
+        await Fluwx().registerApi(
+          appId: AppConfig.wxAppId.trim(),
+          universalLink: AppConfig.wxUniversalLink,
+        );
+      } catch (e) {
+        // 注册失败不阻断启动，仅微信登录不可用
+        debugPrint('fluwx registerApi failed: $e');
+      }
+    }
     return true;
   }();
 
@@ -68,11 +86,14 @@ class SpiritedApp extends StatelessWidget {
         title: 'QianClouds',
         debugShowCheckedModeBanner: false,
         navigatorKey: ApiClient.navigatorKey,
+        navigatorObservers: [Track.observer],
         theme: AppTheme.light,
         home: const ShellPage(),
         routes: {
           '/login': (_) => const LoginPage(),
           '/register': (_) => const RegisterPage(),
+          '/forgot-password': (_) => const ForgotPasswordPage(),
+          '/wx/bind-phone': (_) => const WxBindPhonePage(),
           '/cloud/add': (_) => const CloudAddPage(),
           '/cloud/files': (_) => const CloudFilesPage(),
           '/cloud/search': (_) => const CloudSearchPage(),

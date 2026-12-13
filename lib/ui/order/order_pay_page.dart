@@ -12,6 +12,7 @@ import 'package:tobias/tobias.dart';
 
 import '../../api/order_api.dart';
 import '../../core/http_client.dart';
+import '../../core/track.dart';
 import '../../theme.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/service_notes.dart';
@@ -110,6 +111,11 @@ class _OrderPayPageState extends State<OrderPayPage> {
       return;
     }
     setState(() => _paying = true);
+    Track.event('订单-点击支付', {
+      'method': _payMethod,
+      'giftId': _o['giftId'],
+      'price': _payNum,
+    });
     try {
       // 1) 后端本地签名 orderStr
       String orderStr = '';
@@ -146,6 +152,11 @@ class _OrderPayPageState extends State<OrderPayPage> {
         await OrderApi.checkOrder(_orderId);
       } catch (_) {}
       if (!mounted) return;
+      Track.event('订单-支付成功', {
+        'method': _payMethod,
+        'giftId': _o['giftId'],
+        'price': _payNum,
+      });
       Toast.show('支付成功');
       Navigator.pop(context, true);
     } finally {

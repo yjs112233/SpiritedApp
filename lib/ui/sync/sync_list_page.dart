@@ -14,6 +14,7 @@ import '../../api/transfer_api.dart';
 import '../../core/events.dart';
 import '../../core/http_client.dart';
 import '../../core/store.dart';
+import '../../core/track.dart';
 import '../../theme.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/common.dart';
@@ -384,6 +385,7 @@ class _SyncListPageState extends State<SyncListPage>
       await _sleep(3000);
       await _flushSyncTask(task['id']);
       LoadingManager.hide();
+      Track.event('任务-停止同步');
       Toast.show('已停止');
     } catch (e) {
       LoadingManager.hide();
@@ -405,6 +407,7 @@ class _SyncListPageState extends State<SyncListPage>
       await _sleep(2000);
       final item = await _flushSyncTask(task['id']);
       LoadingManager.hide();
+      Track.event('任务-恢复同步');
       Toast.show(isDone ? '已开始同步' : '已恢复');
       if (item != null && item['isRunning'] == true) {
         _pollSyncTask(task['id'], _pollGeneration);
@@ -426,6 +429,7 @@ class _SyncListPageState extends State<SyncListPage>
     if (!ok) return;
     try {
       await TransferApi.deleteSync(task['id']);
+      Track.event('任务-删除同步');
       Toast.show('已删除');
       Store.removeSync(task['id']);
       setState(() {
@@ -448,8 +452,10 @@ class _SyncListPageState extends State<SyncListPage>
     if (idx == 0) {
       _openSyncMode();
     } else if (idx == 1) {
+      Track.event('任务-同步日志');
       _openSyncLog(task);
     } else if (idx == 2) {
+      Track.event('任务-同步定时设置');
       _openTimerSetting(task);
     } else if (canDelete && idx == 3) {
       _deleteSyncTask(task);
@@ -574,7 +580,10 @@ class _SyncListPageState extends State<SyncListPage>
                     TabRoundButton(
                       tooltip: '刷新',
                       icon: Icons.refresh_rounded,
-                      onTap: () => _loadSyncList(force: true),
+                      onTap: () {
+                        Track.event('任务-刷新列表', {'tab': 'sync'});
+                        _loadSyncList(force: true);
+                      },
                     ),
                     TabRoundButton(
                       tooltip: '新建同步任务',

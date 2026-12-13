@@ -13,6 +13,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../api/user_api.dart';
 import '../../core/http_client.dart';
 import '../../core/store.dart';
+import '../../core/track.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
 
@@ -105,6 +106,7 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
       // 1. 昵称变更 → reset/nickname
       if (nickname != cached['nickname']?.toString()) {
         await UserApi.resetNickname(nickname);
+        Track.event('账户-修改昵称成功');
       }
       // 2. 头像变更 → reset/headimg 上传；后端返回新头像串则回写，否则刷新用户信息兜底
       String? newHead;
@@ -117,6 +119,7 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
           await UserApi.getUserInfo();
           newHead = Store.getUserInfo()?['headImage']?.toString();
         }
+        Track.event('账户-修改头像成功');
       }
       // 3. 同步本地缓存（mine 页刷新用缓存先渲染）
       final merged = Map<String, dynamic>.from(cached);
@@ -164,7 +167,8 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
                       radius: 44,
                       backgroundColor: AppColors.primaryLight,
                       backgroundImage: avatar,
-                      onBackgroundImageError: (_, __) {},
+                      // CircleAvatar 断言：backgroundImage 为空时不能带 onBackgroundImageError
+                      onBackgroundImageError: avatar == null ? null : (_, __) {},
                       child: avatar == null
                           ? const Icon(Icons.person, size: 48, color: AppColors.primary)
                           : null,

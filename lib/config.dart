@@ -18,10 +18,15 @@ class AppConfig {
   /// - Android 模拟器：`http://10.0.2.2:88`（10.0.2.2 = 宿主机）。
   /// - 真机同 Wi-Fi（不走 USB）：改电脑局域网 IP，如 `http://192.168.31.114:88` 并放行防火墙 88 端口。
   /// 需要本地同时启动：Nacos(8848) + Redis(6379) + 网关 + user-center（注册到 Nacos）。
-  // static const String baseUrl = 'http://127.0.0.1:8080';
+  static const String baseUrl = 'http://127.0.0.1:8080';
 
   /// 生产环境网关（调试完切回这一行、注释上面那行）
-  static const String baseUrl = 'https://ext.qianclouds.com/api';
+  // static const String baseUrl = 'https://ext.qianclouds.com/api';
+
+  /// 海外站网关（对齐 Web HttpRequest.js outAddress）：google 等海外盘
+  /// 国内网关无法直连其 API，这类授权的文件接口改走海外域名。
+  /// 分流规则见 DriveApi._addrOf（按 authId 反查 driveType）。
+  static const String outBaseUrl = 'https://ext.qianclouds.io/api';
 
   /// AES-128-CBC 密钥（与 Web HttpRequest.js / MP utils/crypto.js 一致）
   static const String aesKey = 's56!@3SD3%2~wdsa';
@@ -30,4 +35,11 @@ class AppConfig {
   static const String aesIV = '33AB00C0B0Q00F12';
 
   static const String appVersion = '1.0.0';
+
+  /// 微信开放平台「移动应用」AppID（与网页扫码/小程序的 appId 相互独立）
+  static const String wxAppId = 'wx759be36e37b17ed7';
+
+  /// iOS Universal Link（微信回调拉起 App 用，需与开放平台登记一致；
+  /// 前提是 https://www.qianclouds.com/.well-known/apple-app-site-association 的 paths 覆盖 /app/*）
+  static const String wxUniversalLink = 'https://www.qianclouds.com/app/';
 }

@@ -82,11 +82,25 @@
 				<string>com.qianclouds.app</string>
 			</array>
 		</dict>
+		<!-- 微信登录回跳 scheme：值 = 微信开放平台移动应用 AppID（人类程序员填入，
+		     须与 lib/config.dart 的 wxAppId 一致） -->
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>weixin</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>wx759be36e37b17ed7</string>
+			</array>
+		</dict>
 	</array>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>alipay</string>
 		<string>alipays</string>
+		<string>weixin</string>
+		<string>wechat</string>
 	</array>
 </dict>
 </plist>

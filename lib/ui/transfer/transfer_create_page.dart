@@ -11,6 +11,7 @@ import '../../api/transfer_api.dart';
 import '../../core/events.dart';
 import '../../core/http_client.dart';
 import '../../core/store.dart';
+import '../../core/track.dart';
 import '../../theme.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/common.dart';
@@ -58,6 +59,8 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
   // ===== 创建 =====
   String _taskName = '';
   String _conflict = 'skip';
+  // 保留所选根目录：勾选=保留（默认），透传后端 removeRoot = !_keepRoot
+  bool _keepRoot = true;
   bool _showSettings = false;
   bool _submitting = false;
   final _nameController = TextEditingController();
@@ -154,6 +157,12 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
   }
 
   // ==================== Step1: 源 ====================
+
+  /// 按云盘 id 反查 driveType（埋点用）
+  String _driveTypeOf(String id) {
+    final hit = _drives.where((d) => d['id'].toString() == id).toList();
+    return hit.isEmpty ? '' : hit[0]['driveType']?.toString() ?? '';
+  }
 
   void _selectSourceEntireDrive(Map<String, dynamic> drive) {
     setState(() => _sourceRadioDriveId = drive['id'].toString());
@@ -347,13 +356,12 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
     }
   }
 
-  /// 百度目标允许的路径前缀（对应 Web baiduPath/baiduOldPath）
-  bool _isBaiduDestPath(String path) =>
-      path.startsWith('/apps/QianClouds') || path.startsWith('/apps/小迈千云');
+  /// 百度目标允许的路径前缀（对应 Web baiduPath：仅 /apps/qc，旧目录由服务端 listFolder 自动改名收敛）
+  bool _isBaiduDestPath(String path) => path.startsWith('/apps/qc');
 
   /// 百度作为目标的自动导航（参考 Web CloudLoader.selectCloud/pushCloudItem）：
   /// - 根目录列表 → 自动进入「我的应用数据」（根目录不可停留，含面包屑点回根目录的场景）
-  /// - /apps 层列表 → 自动选中 pathDisplay == /apps/QianClouds 的指定文件夹
+  /// - /apps 层列表 → 自动选中 pathDisplay == /apps/qc 的指定文件夹
   void _baiduDestAutoNav(List<Map<String, dynamic>> items) {
     if (items.isEmpty) return;
     if (_destFolderId == 'myroot') {
@@ -365,7 +373,7 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
     }
     final firstPath = items[0]['pathDisplay']?.toString() ?? '';
     if (firstPath.startsWith('/apps/')) {
-      final target = items.where((it) => it['pathDisplay'] == '/apps/QianClouds').toList();
+      final target = items.where((it) => it['pathDisplay'] == '/apps/qc').toList();
       if (target.isNotEmpty) {
         _selectDestFolder(target[0]);
       }
@@ -375,7 +383,7 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
   void _selectDestFolder(Map<String, dynamic> item) {
     final path = item['pathDisplay']?.toString() ?? '';
     if (_destDriveType == 'baidu' && !_isBaiduDestPath(path)) {
-      Toast.show('只能选择" /我的应用数据/QianClouds "文件夹及子项');
+      Toast.show('只能选择" /我的应用数据/qc "文件夹及子项');
       return;
     }
     setState(() {
@@ -432,7 +440,7 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
           ? _destSelectedFolderPath
           : _destFolderPathDisplay;
       if (!_isBaiduDestPath(path)) {
-        Toast.show('只能选择" /我的应用数据/QianClouds "文件夹及子项');
+        Toast.show('只能选择" /我的应用数据/qc "文件夹及子项');
         return;
       }
     }
@@ -468,16 +476,76 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
     final mainGift = Store.getUserInfo()?['mainGift'];
     final isVip = mainGift is Map && mainGift['isVip'] == true;
     if (!isVip && _selectedItems.any((item) => item['isDir'] == true)) {
+      Track.event('付费墙-文件夹限制', {'from': 'buildTransfer'});
       final upgrade = await showConfirm(
         context,
         title: '付费功能限制',
-        content: '免费用户不支持文件夹作为源，请升级订阅或选择单个文件',
+        content: '免费用户不支持文件夹作为源，请升级订阅。您可以仅选择文件作为源。',
+        highlightKeys: '不支持文件夹,仅选择文件,升级订阅',
         confirmText: '升级订阅',
       );
       if (upgrade && mounted) {
         Navigator.pushNamed(context, '/gift/list');
       }
       return;
+    }
+
+    // 源盘 svip 限速确认（仅付费用户，对齐 Web BuildTransfer.vue）：
+    // 名单=有官方会员体系且平台下载受其权益限速的盘型（与后端 setSvip 实现一致），
+    // 未列入的盘型（webdav/ftp/海外盘等，svip 恒 false）不检查，防误伤。
+    const svipCheckTypes = [
+      'baidu', 'alicloud', 'quark', 'drive115', 'guangya', 'thunder', 'uc', 'drive123', 'drive189',
+    ];
+    // 弹窗「开通该云盘的{0}高速下载权益」的填充文案：各盘官方高速下载权益叫法
+    const svipSlowDescs = {
+      'baidu': 'SVIP',
+      'alicloud': '三方VIP',
+      'quark': 'SVIP',
+      'drive115': 'VIP',
+      'guangya': 'VIP',
+      'thunder': 'SVIP',
+      'uc': 'SVIP',
+      'drive123': 'VIP',
+      'drive189': 'VIP',
+    };
+    final sourceDriveType = _driveTypeOf(_sourceDriveId);
+    if (isVip && svipCheckTypes.contains(sourceDriveType)) {
+      // 账户信息优先读 Store 缓存（云存储列表加载时已逐盘预热，与 Web 同为零网络请求），
+      // 未命中（如刚添加云盘未回列表页）才回源拉取
+      Map<String, dynamic>? sourceAccount;
+      try {
+        sourceAccount =
+            Store.getDriveAccount(_sourceDriveId) ?? await DriveApi.getDriveAccount(_sourceDriveId);
+      } catch (_) {
+        return; // 账户信息拉取失败：与 Web 一致，本次创建中止（错误已由 http_client 统一 toast）
+      }
+      if (!mounted) return;
+      if (sourceAccount != null && sourceAccount['svip'] != true) {
+        Track.event('传输-源盘限速提示');
+        // {0}=官方权益叫法 / {1}=云盘中文名（对齐 Web svipSlowContent 的双占位符填充）
+        final desc = svipSlowDescs[sourceDriveType] ?? '';
+        final name = driveTypeNames[sourceDriveType] ?? '';
+        final goOn = await showConfirm(
+          context,
+          title: '提示',
+          content:
+              '检测到源端'
+              '$name'
+              '为官方普通账号，官方对普通账号的下载速度有限制,无法畅享本平台提供的高速带宽通道，下载速度可能较慢。如需全速下载，请先在官方开通'
+              '$name'
+              '的'
+              '$desc'
+              '高速下载权益。现在是否继续？',
+          confirmText: '继续',
+          highlightKeys: '$name'
+              '为官方普通账号,下载速度可能较慢,开通'
+              '$name'
+              '的'
+              '$desc',
+        );
+        if (!goOn) return;
+        Track.event('传输-源盘限速确认继续');
+      }
     }
     if (_submitting) return;
     setState(() => _submitting = true);
@@ -519,6 +587,7 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
       final actionModel = {
         'confict': _conflict,
         'notificationEmail': '',
+        'removeRoot': !_keepRoot, // 保留根目录 → removeRoot=false（语义与原参数一致）
         'filter': {'action': 'exclude', 'list': []},
       };
 
@@ -537,6 +606,11 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
       );
 
       LoadingManager.hide();
+      Track.event('创建传输成功', {
+        'source': _driveTypeOf(_sourceDriveId),
+        'dest': _destDriveType,
+        'files': _selectedItems.length,
+      });
       Toast.show('创建成功');
       Store.clearTransferList();
       UiEvents.bumpTasks();
@@ -551,6 +625,9 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
       }
     } catch (e) {
       LoadingManager.hide();
+      Track.event('创建传输失败', {
+        'msg': e is ApiException ? e.message : '创建失败',
+      });
       Toast.show(e is ApiException ? e.message : '创建失败');
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -558,42 +635,18 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
   }
 
   void _goBack() {
-    // 源浏览：子目录时返回=回上一层（与云存储文件管理器口径一致），
-    // 根目录才退回云盘列表
-    if (_step == 1 && _sourceSelected) {
-      if (_routeList.length > 1) {
-        _openSourceRoute(_routeList[_routeList.length - 2]);
-        return;
-      }
-      setState(() {
-        _sourceSelected = false;
-        _selectedItems = [];
-      });
-      return;
-    }
-    // 目标浏览：同上
-    if (_step == 2 && _destSelected) {
-      if (_destRouteList.length > 1) {
-        _openDestRoute(_destRouteList[_destRouteList.length - 2]);
-        return;
-      }
-      setState(() {
-        _destSelected = false;
-        _destSelectedFolderId = '';
-        _destSelectedFolderName = '';
-      });
-      return;
-    }
-    // 预设源：Step2 返回即退出创建页
+    // 顶部返回=退回上一步（第 1 步再返回即退出创建页）。目录层级回退交给顶部面包屑，
+    // 避免在多级目录（尤其百度目标自动导航反复拉回）下返回键被拦截、无法退出。
+    // 预设源（文件页「传输到」直达 Step2）没有 Step1 可选，Step2 返回直接退出。
     if (_presetSource && _step == 2) {
       Navigator.pop(context);
       return;
     }
     if (_step > 1) {
-      setState(() => _step = _step - 1);
-    } else {
-      Navigator.pop(context);
+      setState(() => _step -= 1);
+      return;
     }
+    Navigator.pop(context);
   }
 
   // ==================== 视图 ====================
@@ -741,7 +794,7 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
               return AppCard(
                 // 行点击默认触发选中（radio）；百度目标整盘不可选，点击行给提示
                 onTap: () => baiduDest
-                    ? Toast.show('百度云盘只能选择" /我的应用数据/QianClouds "文件夹及子项')
+                    ? Toast.show('百度云盘只能选择" /我的应用数据/qc "文件夹及子项')
                     : (isDest ? _selectDestEntireDrive(drive) : _selectSourceEntireDrive(drive)),
                 child: Row(
                   children: [
@@ -1091,6 +1144,10 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
                 const SizedBox(height: 4),
                 _buildConflictOption('skip', '跳过', '同名文件跳过，速度更快'),
                 _buildConflictOption('rename', '重命名', '同名文件保留两份'),
+                const SizedBox(height: 6),
+                const Divider(height: 1, thickness: 0.6, color: AppColors.border),
+                const SizedBox(height: 6),
+                _buildKeepRootOption(),
               ],
             ],
           ),
@@ -1123,6 +1180,45 @@ class _TransferCreatePageState extends State<TransferCreatePage> {
           style: const TextStyle(fontSize: 11, color: AppColors.textWeak),
         ),
       ],
+    );
+  }
+
+  /// 保留所选根目录：勾选（默认）时保留所选根文件夹本身；取消勾选则后端
+  /// （TransferIterator.removeRoot=true）跳过根文件夹、子项直接平铺到目标目录。
+  /// 提交参数仍为 removeRoot，与原语义一致。
+  Widget _buildKeepRootOption() {
+    return GestureDetector(
+      onTap: () => setState(() => _keepRoot = !_keepRoot),
+      behavior: HitTestBehavior.opaque,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  _keepRoot ? Icons.check_box : Icons.check_box_outline_blank,
+                  size: 20,
+                  color: _keepRoot ? AppColors.primary : AppColors.border,
+                ),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text('保留所选根目录',
+                      style: TextStyle(fontSize: 14, color: AppColors.textMain)),
+                ),
+              ],
+            ),
+            const Padding(
+              padding: EdgeInsets.only(left: 30, top: 6),
+              child: Text(
+                '勾选后，传输到目标目录的结构将保留所选根文件夹本身；取消勾选则不包含根文件夹，其下子项直接平铺在目标中。',
+                style: TextStyle(fontSize: 11, color: AppColors.textWeak, height: 1.5),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

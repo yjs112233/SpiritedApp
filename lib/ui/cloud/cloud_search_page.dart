@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 
 import '../../api/drive_api.dart';
 import '../../core/http_client.dart';
+import '../../core/track.dart';
 import '../../theme.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/common.dart';
@@ -50,6 +51,7 @@ class _CloudSearchPageState extends State<CloudSearchPage> {
       return;
     }
     _focus.unfocus();
+    Track.event('云搜索-执行');
     final gen = ++_searchGen;
     setState(() {
       _keyword = keyword;
@@ -368,7 +370,10 @@ class _CloudSearchPageState extends State<CloudSearchPage> {
       if ((item['updateTime']?.toString() ?? '').isNotEmpty) item['updateTime'].toString(),
     ].join(' · ');
     return InkWell(
-      onTap: () => _openDetails(group, item),
+      onTap: () {
+        Track.event('云搜索-查看结果', {'type': group['driveType']});
+        _openDetails(group, item);
+      },
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
         child: Row(

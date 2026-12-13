@@ -19,7 +19,7 @@ class AgreementPage extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: AppColors.pageBg,
-      appBar: AppBar(title: const Text('用户协议')),
+      appBar: AppBar(title: const Text('用户隐私协议与使用条款')),
       body: Column(
         children: [
           Expanded(
@@ -35,7 +35,7 @@ class AgreementPage extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'QianClouds用户服务协议与隐私政策',
+                      'QianClouds用户隐私协议与使用条款',
                       style: TextStyle(
                           fontSize: 17, fontWeight: FontWeight.bold, color: AppColors.textMain),
                     ),

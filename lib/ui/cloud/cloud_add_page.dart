@@ -12,8 +12,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../api/drive_api.dart';
+import '../../core/events.dart';
 import '../../core/http_client.dart';
 import '../../core/store.dart';
+import '../../core/track.dart';
 import '../../theme.dart';
 import '../../widgets/common.dart';
 import 'package:saver_gallery/saver_gallery.dart';
@@ -136,12 +138,30 @@ class _CloudAddPageState extends State<CloudAddPage> with WidgetsBindingObserver
 
   // ============ OAuth 授权（App 内 WebView 直接打开授权链接） ============
 
+  /// 添加上限（后端 code 229）：弹付费引导弹窗，确认后跳套餐页
+  Future<void> _showLimitDialog() async {
+    Track.event('付费墙-云盘数量上限');
+    final ok = await showConfirm(
+      context,
+      title: '添加上限',
+      content: '免费用户最多添加2个云存储，升级订阅可享受更多权益',
+      confirmText: '升级订阅',
+    );
+    if (ok && mounted) {
+      Navigator.pushNamed(context, '/gift/list');
+    }
+  }
+
   Future<void> _startOAuth(_CloudAddEntry drive) async {
     try {
       final result = await DriveApi.authNewDrive(drive.type);
       final url = result.data;
       // 业务拒绝（229 添加上限 / 230 授权风控）code 落 200~399 段、提示语在
       // data：请求层 ok 判定拦不住，须显式 ==200 且 data 为 http 链接才进授权页
+      if (result.code == 229) {
+        await _showLimitDialog();
+        return;
+      }
       if (result.code != 200 || url is! String || !url.startsWith('http')) {
         Toast.show(url is String && url.isNotEmpty ? url : '获取授权链接失败');
         return;
@@ -165,7 +185,11 @@ class _CloudAddPageState extends State<CloudAddPage> with WidgetsBindingObserver
     try {
       final result = await DriveApi.getPkceQrcode(drive.type);
       LoadingManager.hide();
-      // 同 _startOAuth：业务拒绝码（230 风控等）落在 200~399 段，须显式 ==200
+      // 同 _startOAuth：业务拒绝码（229 上限 / 230 风控）落在 200~399 段，须显式 ==200
+      if (result.code == 229) {
+        await _showLimitDialog();
+        return;
+      }
       if (result.code != 200) {
         final tip = result.data;
         Toast.show(tip is String && tip.isNotEmpty ? tip : '生成二维码失败');
@@ -196,29 +220,34 @@ class _CloudAddPageState extends State<CloudAddPage> with WidgetsBindingObserver
 
   void _startPkcePolling() {
     _stopPkcePolling();
-    _pkceTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
-      try {
-        final result =
-            await DriveApi.getPkceQrcodeStatus(_pkceDriveType, _pkceState);
-        final data = result.data;
-        // 后端 PkceStatusEnum：keep_wait / scan_success / auth_success / invalid_qrcode
-        final status = data is String ? data : ((data as Map?)?['status'] ?? '')?.toString() ?? '';
-        if (status == 'keep_wait') {
-          // 继续等待
-        } else if (status == 'scan_success') {
-          _setPkceStatus('已扫码，请在手机上确认');
-        } else if (status == 'auth_success') {
-          _setPkceStatus('授权成功，正在回调...');
-          _stopPkcePolling();
-          await _pkceCallback();
-        } else if (status == 'invalid_qrcode') {
-          _setPkceStatus('二维码已失效，请关闭后重新发起');
-          _stopPkcePolling();
-        }
-      } catch (_) {
-        // 静默处理轮询错误（含切后台网络中断）
+    // 启动即查一次：本机扫码确认后切回 App 的瞬间就能感知 auth_success
+    // 并自动跳回云存储列表（对齐 Web 端轮询自动跳转），不等首个 2s tick
+    _checkPkceStatus();
+    _pkceTimer = Timer.periodic(const Duration(seconds: 2), (_) => _checkPkceStatus());
+  }
+
+  Future<void> _checkPkceStatus() async {
+    try {
+      final result =
+          await DriveApi.getPkceQrcodeStatus(_pkceDriveType, _pkceState);
+      final data = result.data;
+      // 后端 PkceStatusEnum：keep_wait / scan_success / auth_success / invalid_qrcode
+      final status = data is String ? data : ((data as Map?)?['status'] ?? '')?.toString() ?? '';
+      if (status == 'keep_wait') {
+        // 继续等待
+      } else if (status == 'scan_success') {
+        _setPkceStatus('扫码成功');
+      } else if (status == 'auth_success') {
+        _setPkceStatus('授权成功，正在回调...');
+        _stopPkcePolling();
+        await _pkceCallback();
+      } else if (status == 'invalid_qrcode') {
+        _setPkceStatus('二维码已失效，请关闭后重新发起');
+        _stopPkcePolling();
       }
-    });
+    } catch (_) {
+      // 静默处理轮询错误（含切后台网络中断），下个 tick 自动重试
+    }
   }
 
   void _setPkceStatus(String s) {
@@ -234,6 +263,9 @@ class _CloudAddPageState extends State<CloudAddPage> with WidgetsBindingObserver
     try {
       await DriveApi.pkceCallback(_pkceDriveType, _pkceState);
       Store.clearDrives();
+      // IndexedStack 保活的云存储列表页没有 onShow，必须广播版本号
+      // 强制重拉，否则跳回后仍显示旧缓存（与 OauthPage._finish 一致）
+      UiEvents.bumpDrives();
       Toast.show('授权成功');
       await Future.delayed(const Duration(milliseconds: 1500));
       if (!mounted) return;
@@ -424,10 +456,11 @@ class _CloudAddPageState extends State<CloudAddPage> with WidgetsBindingObserver
     }
     LoadingManager.show('授权中...');
     try {
+      final ApiResult result;
       if (formType == 'webdav') {
-        await DriveApi.authWebdav(drive.type, f['username']!.trim(), f['password']!, f['weburl']!.trim());
+        result = await DriveApi.authWebdav(drive.type, f['username']!.trim(), f['password']!, f['weburl']!.trim());
       } else if (formType == 'ftp') {
-        await DriveApi.authFtpDrive({
+        result = await DriveApi.authFtpDrive({
           'type': drive.type,
           'host': f['host']!.trim(),
           'port': f['port']!.trim().isEmpty ? '21' : f['port']!.trim(),
@@ -436,13 +469,26 @@ class _CloudAddPageState extends State<CloudAddPage> with WidgetsBindingObserver
           'path': (f['path'] ?? '').trim().isEmpty ? '/' : f['path']!.trim(),
         });
       } else if (formType == 'secret') {
-        await DriveApi.authSecretDrive(drive.type, f['appKey']!.trim(), f['appSecret']!.trim());
-      } else if (formType == 'cookie') {
-        await DriveApi.authCookieDrive(drive.type, f['cookie']!.trim());
+        result = await DriveApi.authSecretDrive(drive.type, f['appKey']!.trim(), f['appSecret']!.trim());
+      } else {
+        result = await DriveApi.authCookieDrive(drive.type, f['cookie']!.trim());
       }
       LoadingManager.hide();
+      // 同 _startOAuth：业务拒绝码（229 上限 / 230 风控）落在 200~399 段，
+      // 请求层 ok 判定拦不住，须显式 ==200 才算授权成功
+      if (result.code == 229) {
+        await _showLimitDialog();
+        return;
+      }
+      if (result.code != 200) {
+        final tip = result.data;
+        Toast.show(tip is String && tip.isNotEmpty ? tip : '授权失败');
+        return;
+      }
       Toast.show('授权成功');
       Store.clearDrives();
+      // 同 _pkceCallback：广播刷新，云存储列表页返回即重拉
+      UiEvents.bumpDrives();
       await Future.delayed(const Duration(milliseconds: 1500));
       if (mounted) Navigator.pop(context);
     } catch (e) {
@@ -537,8 +583,15 @@ class _CloudAddPageState extends State<CloudAddPage> with WidgetsBindingObserver
                 // 保存二维码到相册：方便用另一台设备扫码完成授权
                 TextButton(
                   onPressed: _saveQrcodeToGallery,
-                  child: const Text('保存二维码到相册',
-                      style: TextStyle(fontSize: 13, color: AppColors.primary)),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.download, size: 15, color: AppColors.primary),
+                      SizedBox(width: 3),
+                      Text('保存二维码到相册',
+                          style: TextStyle(fontSize: 13, color: AppColors.primary)),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 4),
                 SizedBox(
@@ -550,11 +603,15 @@ class _CloudAddPageState extends State<CloudAddPage> with WidgetsBindingObserver
                   ),
                 ),
                 const SizedBox(height: 12),
-                PrimaryButton(text: '我已完成授权', onTap: _finishPkce),
-                const SizedBox(height: 4),
                 TextButton(
                   onPressed: _closePkce,
                   child: const Text('关闭', style: TextStyle(fontSize: 13, color: AppColors.textWeak)),
+                ),
+                // 兜底入口：正常流程扫码确认后自动跳转，无需手动点击，弱化展示
+                TextButton(
+                  onPressed: _finishPkce,
+                  style: TextButton.styleFrom(minimumSize: const Size(0, 32), padding: const EdgeInsets.symmetric(horizontal: 12)),
+                  child: const Text('我已完成授权', style: TextStyle(fontSize: 12, color: AppColors.textWeak)),
                 ),
               ],
             ),

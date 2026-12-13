@@ -15,9 +15,9 @@
 library;
 
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
@@ -91,9 +91,16 @@ class ApiClient {
   // ===================== 对外请求方法 =====================
 
   /// GET 请求：X-IDE = md5(完整 url)
+  ///
+  /// [baseUrl] 请求分流用（海外盘走海外网关，见 DriveApi._addrOf），
+  /// 缺省走 [AppConfig.baseUrl]；注意 GET 的 X-IDE 取完整 url 的 md5，
+  /// 与 Web 端换址后行为一致。
   Future<ApiResult> get(String path,
-      {bool showLoading = false, bool silent = false, Duration? timeout}) {
-    final url = AppConfig.baseUrl + path;
+      {bool showLoading = false,
+      bool silent = false,
+      Duration? timeout,
+      String? baseUrl}) {
+    final url = (baseUrl ?? AppConfig.baseUrl) + path;
     return _doRequest(
       'GET',
       url,
@@ -107,11 +114,14 @@ class ApiClient {
 
   /// POST 表单（application/x-www-form-urlencoded）
   Future<ApiResult> postForm(String path, Map<String, dynamic>? data,
-      {bool showLoading = true, bool silent = false, Duration? timeout}) {
+      {bool showLoading = true,
+      bool silent = false,
+      Duration? timeout,
+      String? baseUrl}) {
     data = data ?? {};
     return _doRequest(
       'POST',
-      AppConfig.baseUrl + path,
+      (baseUrl ?? AppConfig.baseUrl) + path,
       encodeForm(data),
       CryptoUtil.md5Hash(CryptoUtil.buildIdeValues(data)),
       isJson: false,
@@ -123,11 +133,14 @@ class ApiClient {
 
   /// POST JSON（application/json）
   Future<ApiResult> postJson(String path, Map<String, dynamic>? data,
-      {bool showLoading = true, bool silent = false, Duration? timeout}) {
+      {bool showLoading = true,
+      bool silent = false,
+      Duration? timeout,
+      String? baseUrl}) {
     data = data ?? {};
     return _doRequest(
       'POST',
-      AppConfig.baseUrl + path,
+      (baseUrl ?? AppConfig.baseUrl) + path,
       jsonEncode(data),
       CryptoUtil.md5Hash(CryptoUtil.buildIdeValues(data)),
       isJson: true,
@@ -140,9 +153,10 @@ class ApiClient {
   /// POST 表单（二进制流响应），用于文件下载
   /// 返回 (字节流, contentType)
   Future<(Uint8List, String)> postFormBuffer(String path, Map<String, dynamic> data,
-      {bool showLoading = true}) async {
-    final url = AppConfig.baseUrl + path;
+      {bool showLoading = true, String? baseUrl}) async {
+    final url = (baseUrl ?? AppConfig.baseUrl) + path;
     final ide = CryptoUtil.md5Hash(CryptoUtil.buildIdeValues(data));
+    if (kDebugMode) debugPrint('[API] POST(buffer) $url');
 
     if (showLoading) LoadingManager.show('下载中...');
     try {
@@ -241,6 +255,9 @@ class ApiClient {
     bool silent = false,
     Duration? timeout,
   }) async {
+    // 请求分流验证日志：海外盘文件接口会打出 ext.qianclouds.io 域名，
+    // 便于对照「是否走了海外网关」（仅 debug 构建输出）
+    if (kDebugMode) debugPrint('[API] $method $url');
     if (showLoading) LoadingManager.show('加载中...');
     try {
       Response<Object> resp;
@@ -266,7 +283,11 @@ class ApiClient {
         );
       }
       if (showLoading) LoadingManager.hide();
-      return _handleBusiness(resp, silent: silent);
+      final result = _handleBusiness(resp, silent: silent);
+      if (kDebugMode) {
+        debugPrint('[API] <- ${resp.statusCode} code=${result.code}');
+      }
+      return result;
     } on DioException catch (e) {
       if (showLoading) LoadingManager.hide();
       // connectionError = TCP 未建立（断网/DNS 失败/不可达），与超时区分文案

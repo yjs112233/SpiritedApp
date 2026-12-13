@@ -16,7 +16,9 @@ import 'package:flutter/material.dart';
 import '../../api/order_api.dart';
 import '../../core/http_client.dart';
 import '../../core/store.dart';
+import '../../core/track.dart';
 import '../../theme.dart';
+import '../../widgets/common.dart';
 import '../../widgets/tab_kit.dart';
 import '../../utils/formatters.dart';
 import '../order/order_pay_page.dart';
@@ -289,15 +291,39 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
   int _activeTimes(Map<String, dynamic> c) =>
       _multiStepperVisible(c) ? _multiNum : 1;
 
-  /// 有效期文案（免费卡固定「每月」；超 10 年视为终身）
+  /// 有效期文案（免费卡固定「每月」；超 10 年视为终身；整年按年显示）
   String _timeOf(Map<String, dynamic> c) {
     if (_seqOf(c) == 'a') return '每月';
     final days = _num(c['giftAddTime']);
     if (days == null) return '';
     final d = days.toInt();
     if (Formatters.isLifetimeDays(d)) return '终身';
+    if (d > 0 && d % 365 == 0) return '${d ~/ 365}年';
     if (d > 0 && d % 30 == 0) return '${d ~/ 30}个月';
     return '$d天';
+  }
+
+  /// 配额周期短称（卡内配额大字「配额/周期」形式用）：月/季/半年/年/终身/天，
+  /// 有限与无限卡统一（如 1TB/月、无限/年、无限/季、100GB/天）。
+  String _periodUnitOf(Map<String, dynamic> c) {
+    if (_seqOf(c) == 'a') return '月';
+    final days = _num(c['giftAddTime']);
+    if (days == null) return '';
+    final d = days.toInt();
+    if (Formatters.isLifetimeDays(d)) return '终身';
+    if (d > 0 && d % 365 == 0) {
+      final y = d ~/ 365;
+      return y == 1 ? '年' : '$y年';
+    }
+    if (d > 0 && d % 30 == 0) {
+      final m = d ~/ 30;
+      if (m == 12) return '年';
+      if (m == 6) return '半年';
+      if (m == 3) return '季';
+      if (m == 1) return '月';
+      return '$m个月';
+    }
+    return '天';
   }
 
   /// 最高速度（client_gift.speed 原样透传，未配置回落 bandWidth MB）
@@ -473,6 +499,10 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
     final payMoney = double.tryParse(_str(orderData['payMoney'])) ?? 0;
     final isUpgradeOrder = orderData['creditPrice'] != null;
     if (isUpgradeOrder && payMoney <= 0) {
+      Track.event('订单-零元升级确认', {
+        'giftId': giftId,
+        'credit': orderData['creditPrice'],
+      });
       Toast.show('升级成功');
       _initPage();
       return;
@@ -549,7 +579,42 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
         const SizedBox(height: 14),
         _buildBenefitCard(),
         const SizedBox(height: 12),
+        _buildSupplementCard(),
+        const SizedBox(height: 12),
       ],
+    );
+  }
+
+  /// 套餐补充说明（固定文案，小字弱色）：配额口径与传输通道说明
+  Widget _buildSupplementCard() {
+    const items = [
+      '1. 所有套餐提供的配额均用于传输、同步等功能的云端离线传输，消耗比例为1：1文件大小，即成功传输1GB文件消耗1GB配额',
+      '2. 本产品是先下载后上传，无法为云盘普通用户提供高速下载，提供的云端传输通道均受限于云盘账号自身的下载权益',
+    ];
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(kTabCardRadius),
+        boxShadow: kTabSoftShadow,
+      ),
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('套餐补充说明',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: kTabInk)),
+          const SizedBox(height: 10),
+          for (final item in items)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(
+                item,
+                style: const TextStyle(
+                    fontSize: 11.5, height: 1.6, color: AppColors.textWeak),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -617,12 +682,14 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
     return _endRemainMs(card);
   }
 
-  /// 卡片高度（含外边距）：有限时促销条时多一行
-  double _cardHeight(Map<String, dynamic> card) => _promoRemainMs(card) > 0 ? 186 : 158;
+  /// 卡片高度（含外边距）：统一取「含限时促销条」档位，保证同排各卡高度一致；
+  /// 无促销条的卡多余高度由 Spacer 吸收（促销条到期消失时高度不变、不留白跳变）
+  double _cardHeight(Map<String, dynamic> card) => 186;
 
   /// 套餐卡片（紧凑版，对齐 Tab 页设计语言）：
-  /// 头部图标 + 名称/副标题 + 角标 → 配额大字（按量卡右侧带份数步进）→ 价格 → 限时促销条。
-  /// 有效期/最高速度不在卡内重复，统一由下方「本套餐权益」展示。
+  /// 头部图标 + 名称/副标题 + 角标 →（弹性留白）→ 配额大字（按量卡右侧带份数步进）
+  /// →（弹性留白）→ 价格 → 限时促销条。配额大字垂直居中于头部与价格之间，
+  /// 留白上下均分，避免堆在中部。
   /// 选中态：主题色描边 + 彩色投影；非选中：轻微缩小，突出当前卡。
   Widget _buildCard(Map<String, dynamic> card, {required bool active}) {
     final color = _cardColor(card);
@@ -728,7 +795,7 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
                   ),
                   const Spacer(),
                   _buildSizeRow(card, color, stepper: stepperVisible),
-                  const SizedBox(height: 6),
+                  const Spacer(),
                   _buildPriceLine(card, multiBuy: multiBuy, upgrade: upgrade),
                   if (promoRemain > 0) ...[
                     const SizedBox(height: 6),
@@ -743,29 +810,53 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
     );
   }
 
-  /// 角标：选中（当前订阅）为实心，其余为同色浅底
+  /// 角标：主题色渐变实心胶囊 + 白色加粗文案 + 前置图标 + 同色投影，醒目突出；
+  /// 当前订阅带对勾徽章，营销角标带火焰图标
   Widget _buildBadge(String text, Color color, {required bool solid}) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: solid ? color : color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          color: solid ? Colors.white : color,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [color, Color.lerp(color, Colors.black, 0.22)!],
         ),
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: color.withValues(alpha: 0.35),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            solid ? Icons.verified_rounded : Icons.local_fire_department_rounded,
+            size: 12,
+            color: Colors.white,
+          ),
+          const SizedBox(width: 3),
+          Text(
+            text,
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
+            ),
+          ),
+        ],
       ),
     );
   }
 
-  /// 配额行：左侧配额大字 + 同基线小标签（「传输配额」，按量卡为「/ 月」）；
-  /// 按量卡右侧为胶囊月数步进（− N +），N 同时联动卡内配额大字、价格
-  /// 与下方权益栏的总配额。
+  /// 配额行：前缀小字「云端配额」+「数值/周期」大字（1TB/月、无限/年、100GB/天…，
+  /// 按量卡随份数步进联动）；按量卡右侧为胶囊月数步进（− N +），N 同时联动
+  /// 卡内配额大字、价格与下方权益栏的总配额。
   Widget _buildSizeRow(Map<String, dynamic> card, Color color, {required bool stepper}) {
+    final unit = _periodUnitOf(card);
     return SizedBox(
       height: 34,
       child: Row(
@@ -779,6 +870,11 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
                 crossAxisAlignment: CrossAxisAlignment.baseline,
                 textBaseline: TextBaseline.alphabetic,
                 children: [
+                  const Text(
+                    '云端配额',
+                    style: TextStyle(fontSize: 11.5, color: AppColors.textWeak),
+                  ),
+                  const SizedBox(width: 6),
                   Text(
                     // 配额大字随步进联动：1 月 → 1TB，2 月 → 2TB…
                     _sizeOf(card, times: stepper ? _multiNum : 1),
@@ -789,11 +885,17 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
                       color: color,
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  Text(
-                    stepper ? '/ 月' : '传输配额',
-                    style: const TextStyle(fontSize: 11.5, color: AppColors.textWeak),
-                  ),
+                  if (unit.isNotEmpty) ...[
+                    Text(
+                      '/$unit',
+                      style: TextStyle(
+                        fontSize: 15,
+                        height: 1.3,
+                        fontWeight: FontWeight.w700,
+                        color: color,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -848,6 +950,18 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
           child: Icon(icon, size: 16, color: onTap == null ? AppColors.btnDisabled : color),
         ),
       ),
+    );
+  }
+
+  /// 最高通过速度说明（文案对齐 Web MineGift speedDesc tooltip，逐字一致）
+  Future<void> _showSpeedDesc() async {
+    await showConfirm(
+      context,
+      title: '最高通过速度',
+      content: '最高通过速度：指的是在传输过程中,本平台提供的传输峰值带宽，'
+          '实际速度由源云盘官方账号是否具备高速下载权益、当前传输队列中的实际文件大小、'
+          '源端和目标云存储厂商服务器稳定性、网络波动影响等多种因素决定，'
+          '不提供任何绕过官方权益加速的方式。',
     );
   }
 
@@ -931,7 +1045,8 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
     );
   }
 
-  /// 选中套餐权益（后端 ext 即该套餐完整权益清单，只展示当前套餐，不与免费版对比）
+  /// 选中套餐权益（后端 ext 即该套餐完整权益清单）。
+  /// 首行为三项指标：配额 / 最高通过速度（带说明弹窗）/ 有效期，下方为 ext 权益清单。
   Widget _buildBenefitCard() {
     final selected = _cards[_activeIndex];
     final benefits = _extOf(selected);
@@ -952,9 +1067,15 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
         children: [
           Row(
             children: [
-              const Expanded(
-                child: Text('本套餐权益',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: kTabInk)),
+              Expanded(
+                child: Text(
+                  // 随选中卡联动，如「无限年卡套餐权益」
+                  '${_str(selected['giftName'])}套餐权益',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w700, color: kTabInk),
+                ),
               ),
               if (times > 1)
                 Text(
@@ -969,11 +1090,15 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
             children: [
               _buildValueItem(
                 _sizeOf(selected, times: times),
-                times > 1 ? '总传输配额' : '传输配额',
+                times > 1 ? '总配额' : '配额',
                 highlight: times > 1 ? color : null,
               ),
               const SizedBox(width: 8),
-              _buildValueItem(speed.isEmpty ? '-' : '$speed/s', '最高速度'),
+              _buildValueItem(
+                speed.isEmpty ? '-' : '$speed/s',
+                '最高通过速度',
+                onInfo: _showSpeedDesc,
+              ),
               const SizedBox(width: 8),
               _buildValueItem(_timeOf(selected), '有效期'),
             ],
@@ -1040,8 +1165,9 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
     );
   }
 
-  /// 权益数值格；[highlight] 非空时（按量多份）用主题色浅底强调，数值变化带淡入过渡
-  Widget _buildValueItem(String num, String label, {Color? highlight}) {
+  /// 权益数值格；[highlight] 非空时（按量多份）用主题色浅底强调，数值变化带淡入过渡；
+  /// [onInfo] 非空时数值后跟 info 小图标（点击弹说明）
+  Widget _buildValueItem(String num, String label, {Color? highlight, VoidCallback? onInfo}) {
     return Expanded(
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
@@ -1052,16 +1178,40 @@ class _GiftListPageState extends State<GiftListPage> with WidgetsBindingObserver
         ),
         child: Column(
           children: [
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 180),
-              child: Text(num,
-                  key: ValueKey(num),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w800,
-                      color: highlight ?? kTabInk)),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Flexible(
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 180),
+                    child: Text(num,
+                        key: ValueKey(num),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: highlight ?? kTabInk)),
+                  ),
+                ),
+                if (onInfo != null) ...[
+                  const SizedBox(width: 2),
+                  // 扩大点按热区
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onInfo,
+                    child: Padding(
+                      padding: const EdgeInsets.all(2),
+                      child: const Icon(
+                        Icons.info_outline_rounded,
+                        size: 13,
+                        color: AppColors.textWeak,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ),
             const SizedBox(height: 3),
             Text(label, style: const TextStyle(fontSize: 11, color: AppColors.textWeak)),

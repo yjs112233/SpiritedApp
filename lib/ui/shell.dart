@@ -63,6 +63,9 @@ class ShellPageState extends State<ShellPage> {
     if (i == _index) return;
     HapticFeedback.selectionClick();
     setState(() => _index = i);
+    // 手动切 Tab 必须回写 shellTab：ValueNotifier 同值不通知，
+    // 否则下次 switchTab(同值)（如创建传输后跳传输 Tab）不生效。
+    UiEvents.shellTab.value = i;
   }
 
   @override

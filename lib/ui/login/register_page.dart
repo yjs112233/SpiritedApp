@@ -336,7 +336,7 @@ class _RegisterPageState extends State<RegisterPage> {
           GestureDetector(
             onTap: _viewAgreement,
             child: const Text(
-              '《用户协议》',
+              '《用户隐私协议与使用条款》',
               style: TextStyle(fontSize: 11, color: AppColors.primary),
             ),
           ),
